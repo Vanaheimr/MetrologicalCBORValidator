@@ -1,9 +1,7 @@
+import type { CborValue } from '@vanaheimr/metrological-cbor';
 import { hexToBytes, encode } from '@vanaheimr/metrological-cbor';
 
-/** @typedef {import('@vanaheimr/metrological-cbor').CborValue} CborValue */
-
-/** @param {string} text */
-export function base64ToBytes(text) {
+export function base64ToBytes(text: string) {
     const normalized = text.replaceAll('-', '+').replaceAll('_', '/');
     const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
     const binary = atob(padded);
@@ -12,8 +10,7 @@ export function base64ToBytes(text) {
     return bytes;
 }
 
-/** @param {bigint} mantissa @param {number} exponent */
-export function formatScaled(mantissa, exponent) {
+export function formatScaled(mantissa: bigint, exponent: number) {
     if (exponent === 0) return mantissa.toString();
     if (exponent > 0) return exponent > 40 ? `${mantissa}e+${exponent}` : mantissa.toString() + '0'.repeat(exponent);
     const scale = -exponent;
@@ -25,8 +22,7 @@ export function formatScaled(mantissa, exponent) {
     return (negative ? '-' : '') + digits.slice(0, point) + '.' + digits.slice(point);
 }
 
-/** @param {string} text */
-export function parseBinaryInput(text) {
+export function parseBinaryInput(text: string) {
     let candidate = text.trim();
 
     // Accept the diagnostic spelling h'…' around plain hex.
@@ -54,8 +50,7 @@ export function parseBinaryInput(text) {
     throw new Error('The input is neither hexadecimal nor Base64.');
 }
 
-/** @param {Uint8Array} original @param {CborValue} value */
-export function compareEncoding(original, value) {
+export function compareEncoding(original: Uint8Array, value: CborValue) {
     const deterministic = encode(value);
     let offset = 0;
     while (offset < original.length && original[offset] === deterministic[offset]) offset++;
@@ -63,14 +58,20 @@ export function compareEncoding(original, value) {
     return { deterministic, identical, firstDifference: identical ? null : offset };
 }
 
-/** @param {bigint} tag */
-export function jsonTag(tag) {
+export function jsonTag(tag: bigint) {
     return tag > BigInt(Number.MAX_SAFE_INTEGER) ? tag.toString() : Number(tag);
 }
 
-/** @param {number} size @param {number} maxKiB */
-export function validateFileSize(size, maxKiB) {
+export function validateFileSize(size: number, maxKiB: number) {
     if (!Number.isInteger(maxKiB) || maxKiB < 1 || maxKiB > 1024)
         throw new Error('Choose an input limit from 1 to 1024 KiB.');
     if (size > maxKiB * 1024) throw new Error(`File exceeds ${maxKiB} KiB.`);
+}
+
+export const utf8 = (text: string) => new TextEncoder().encode(text);
+
+export function printableBytes(bytes: Uint8Array) {
+    if (bytes.length === 0 || bytes.length > 64) return null;
+    for (const b of bytes) if (b < 0x20 || b > 0x7e) return null;
+    return new TextDecoder().decode(bytes);
 }

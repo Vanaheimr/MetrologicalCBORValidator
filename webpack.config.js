@@ -12,7 +12,8 @@ const coseVersion = require('@vanaheimr/cose/package.json').version;
 
 module.exports = {
     mode: 'production',
-    entry: './src/index.js',
+    entry: './src/index.ts',
+    experiments: { typescript: true },
     target: ['web', 'es2022'],
     devtool: false,
 

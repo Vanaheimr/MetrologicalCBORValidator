@@ -1,15 +1,105 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { decode, hexToBytes, bytesToHex } from '@vanaheimr/metrological-cbor';
-import { parseBinaryInput, compareEncoding, formatScaled, jsonTag, validateFileSize } from '../src/conversion.mjs';
-import { rangeLabel, locateBytes, containsByte } from '../src/offsets.mjs';
-import { inspectDocument, decoderLimits, checkOutput, LimitError } from '../src/limits.mjs';
-import { validationReport, isVerified } from '../src/report.mjs';
+import { parseBinaryInput, compareEncoding, formatScaled, jsonTag, validateFileSize } from '../src/conversion.ts';
+import { rangeLabel, locateBytes, containsByte } from '../src/offsets.ts';
+import { inspectDocument, decoderLimits, checkOutput, LimitError } from '../src/limits.ts';
+import { validationReport, isVerified } from '../src/report.ts';
+import { handleRequest } from '../src/worker.ts';
+import { publicKeys, signedRecord } from './fixtures/signed-record.mjs';
+
+const request = {
+    mode: 'decode',
+    text: '',
+    keyText: '',
+    binary: null,
+    payload: null,
+    detect: true,
+    maxDepth: 32,
+    maxKiB: 512,
+};
+
+test('worker results keep byte locations and embedded values across structured cloning', () => {
+    const binary = hexToBytes('D818428100');
+    const result = structuredClone(handleRequest({ ...request, binary }));
+    assert.equal(result.verdict.kind, 'ok');
+    const inner = result.embedded.get(result.value.value);
+    assert.equal(inner.type, 'array');
+    assert.equal(rangeLabel(result.locations.get(inner.items[0])), '4');
+    assert.deepEqual(result.bytes, binary);
+});
+
+test('worker distinguishes encoding, lenient decoding and parsing failures', () => {
+    const encoded = handleRequest({ ...request, mode: 'encode', text: '"5.0 mA"' });
+    assert.equal(encoded.hex, 'D9ACDC83C4822018320422');
+    assert.equal(encoded.json, null);
+    const warning = handleRequest({ ...request, text: '1817' });
+    assert.equal(warning.verdict.kind, 'warn');
+    assert.equal(warning.strict, false);
+    const failure = handleRequest({ ...request, text: '8101FF' });
+    assert.match(failure.error, /Invalid CBOR/);
+    assert.ok(failure.details.includes('ERR_CBOR_TRAILING_DATA'));
+    assert.equal('value' in failure, false);
+    const limited = handleRequest({ ...request, text: '818100', maxDepth: 1 });
+    assert.match(limited.error, /Processing limit exceeded/);
+    assert.equal(limited.diagnostics[0].source, 'limit');
+    assert.equal(limited.diagnostics[0].byteOffset, 2);
+});
+
+test('diagnostics distinguish the first byte, EOF and errors outside CBOR', () => {
+    for (const [text, source, code, location, byteOffset] of [
+        ['FF', 'cbor', 'ERR_CBOR_MALFORMED', 'byte', 0],
+        ['18', 'cbor', 'ERR_CBOR_UNEXPECTED_END', 'end', 1],
+        ['1817', 'encoding', 'ERR_CBOR_NON_PREFERRED', 'byte', 0],
+        ['FFF', 'input', 'ERR_INPUT_ENCODING', null, null],
+        ['{', 'json', 'ERR_JSON_TYPE', null, null],
+    ]) {
+        const result = handleRequest({ ...request, text, mode: source === 'json' ? 'encode' : 'decode' });
+        const [diagnostic] = result.diagnostics;
+        assert.deepEqual(diagnostic, {
+            code,
+            source,
+            location,
+            byteOffset,
+            path: null,
+            severity: source === 'encoding' ? 'warning' : 'error',
+            clause: source === 'encoding' ? '4.2.1' : source === 'cbor' ? '5.1' : null,
+            message: diagnostic.message,
+        });
+        assert.ok(diagnostic.message.length);
+    }
+    assert.deepEqual(handleRequest({ ...request, text: '00' }).diagnostics, []);
+});
+
+test('reading diagnostics use physical offsets across chunk headers and retain encoding warnings', () => {
+    const result = handleRequest({ ...request, text: 'D28440A05F418146D9ACDC820100FF40' });
+    assert.deepEqual(
+        result.diagnostics.map((d) => [d.code, d.path, d.byteOffset, d.location]),
+        [
+            ['ERR_UNIT_ID_RESERVED', '$ » payload[0]', 8, 'item'],
+            ['ERR_CBOR_INDEFINITE_LENGTH', null, 4, 'byte'],
+        ]
+    );
+});
+
+test('nested messages and countersignatures use distinct locations in the original file', () => {
+    const text = signedRecord.replace('D9ACDC84C482221A0012D6870203', 'D9ACDC84C482221A0012D6870003');
+    const response = handleRequest({ ...request, text, keyText: Object.values(publicKeys).join('\n') });
+    assert.deepEqual(
+        response.diagnostics.map((d) => [d.source, d.path, d.byteOffset]),
+        [
+            ['reading', '$ » payload.readings[0] » payload.energy', 226],
+            ['signature', '$', 0],
+            ['signature', '$[1][11]', 18],
+            ['signature', '$ » payload.readings[0]', 149],
+        ]
+    );
+});
 
 function inspect(hex) {
     const bytes = hexToBytes(hex);
     const value = decode(bytes, { strict: false });
-    const embedded = inspectDocument(value, 32, {});
+    const { embedded } = inspectDocument(value, 32, {});
     const ranges = locateBytes(bytes, value, embedded);
     return { bytes, value, embedded, ranges };
 }
@@ -73,8 +163,11 @@ test('signature trust and error reports are explicit and JSON serializable', () 
     assert.equal(isVerified({ ...signature, trust: 'trusted' }), true);
     const report = validationReport(
         { mode: 'decode', version: '1', codec: '1', cose: '1', detachedBytes: null },
-        { error: 'Invalid CBOR', details: ['ERR_CBOR_TRAILING_DATA'] }
+        handleRequest({ ...request, text: '8101FF' })
     );
     assert.equal(JSON.parse(JSON.stringify(report)).document, null);
     assert.equal(report.verdict.kind, 'error');
+    assert.equal(report.diagnostics[0].byteOffset, 2);
+    assert.equal(report.diagnostics[0].code, 'ERR_CBOR_TRAILING_DATA');
+    assert.equal('bytes' in report, false);
 });

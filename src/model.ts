@@ -1,0 +1,98 @@
+import type { CborValue } from '@vanaheimr/metrological-cbor';
+import type { ByteRange } from './offsets.ts';
+import type { compareEncoding } from './conversion.ts';
+
+export type Mode = 'decode' | 'encode';
+
+export type Embedded = Map<CborValue, CborValue>;
+
+export type Locations = Map<CborValue, ByteRange>;
+
+export type Comparison = ReturnType<typeof compareEncoding>;
+
+export interface ValidationRequest {
+    mode: Mode;
+    text: string;
+    keyText: string;
+    binary: Uint8Array | null;
+    payload: Uint8Array | null;
+    detect: boolean;
+    maxDepth: number;
+    maxKiB: number;
+}
+
+export type Status = 'ok' | 'error' | 'warn' | 'idle';
+
+export interface Diagnostic {
+    severity: 'error' | 'warning';
+    source: 'cbor' | 'encoding' | 'reading' | 'signature' | 'key' | 'json' | 'input' | 'limit' | 'validator';
+    code: string;
+    clause: string | null;
+    message: string;
+    path: string | null;
+    // Always relative to the original CBOR bytes, never to an inner decoder's buffer.
+    byteOffset: number | null;
+    location: 'byte' | 'end' | 'item' | null;
+}
+
+export interface Check {
+    kind: Status;
+    text: string;
+}
+
+export interface Signature {
+    path: string;
+    title: string;
+    lines: Check[];
+    trust?: 'trusted' | 'failed' | 'unchecked';
+    trustFailure?: boolean;
+    detached?: boolean;
+    diagnostic?: Diagnostic;
+}
+
+export type Reading = {
+    path: string;
+    text: string;
+} & ({ ok: true; note: string | null } | { ok: false; diagnostic: Diagnostic; note?: never });
+
+export interface Verdict {
+    kind: Exclude<Status, 'idle'>;
+    message: string;
+    details?: string[];
+}
+
+export interface VerificationInfo {
+    descriptions: string[];
+    error: string | null;
+}
+
+export type JsonDisplay =
+    | { plain: string; html: string | null; note: string; error?: never }
+    | { plain: ''; error: string; note?: never; html?: never };
+
+// Only structured-cloneable display data crosses the worker boundary.
+export interface ValidationResult {
+    diagnostics: Diagnostic[];
+    value: CborValue;
+    bytes: Uint8Array;
+    strict: boolean;
+    embedded: Embedded;
+    locations: Locations;
+    comparison: Comparison;
+    readings: Reading[];
+    signatures: Signature[];
+    verification: VerificationInfo;
+    verdict: Verdict;
+    diag: string;
+    json: JsonDisplay | null;
+    hex: string;
+}
+
+export interface ValidationError {
+    error: string;
+    details?: string[];
+    diagnostics: Diagnostic[];
+    bytes?: Uint8Array;
+}
+
+export type ValidationResponse = ValidationResult | ValidationError;

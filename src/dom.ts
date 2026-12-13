@@ -1,0 +1,78 @@
+// Check the static page contract on lookup, including the element type.
+const tags = {
+    modeDecode: 'button',
+    modeEncode: 'button',
+    exampleButtons: 'span',
+    editor: 'section',
+    inputLabel: 'label',
+    openFile: 'button',
+    binaryFile: 'input',
+    readingsOption: 'label',
+    detectReadings: 'input',
+    cancelRun: 'button',
+    clearInput: 'button',
+    input: 'textarea',
+    dropHint: 'p',
+    encodeNote: 'p',
+    maxKiB: 'input',
+    maxDepth: 'input',
+    status: 'div',
+    downloadCbor: 'button',
+    exportReport: 'button',
+    results: 'section',
+    readingsPanel: 'div',
+    readingsMeta: 'span',
+    readingChips: 'div',
+    sigPanel: 'div',
+    sigMeta: 'span',
+    detached: 'div',
+    payloadFile: 'input',
+    removePayload: 'button',
+    payloadStatus: 'div',
+    verifyKey: 'textarea',
+    keyStatus: 'div',
+    sigList: 'div',
+    treePanel: 'div',
+    treeMeta: 'span',
+    tree: 'div',
+    hexPanel: 'div',
+    hexMeta: 'span',
+    prevBytes: 'button',
+    bytePage: 'span',
+    nextBytes: 'button',
+    hexOut: 'div',
+    byteEnd: 'div',
+    byteHint: 'p',
+    selection: 'p',
+    comparison: 'div',
+    compareStatus: 'p',
+    differences: 'div',
+    firstDiff: 'button',
+    saveCanonical: 'button',
+    canonicalHex: 'pre',
+    jsonPanel: 'div',
+    jsonMeta: 'span',
+    jsonNote: 'p',
+    jsonOut: 'pre',
+    diagPanel: 'div',
+    diagOut: 'pre',
+    mcborVersion: 'span',
+    coseVersion: 'span',
+} as const;
+export function $<K extends keyof typeof tags>(id: K) {
+    const element = document.getElementById(id);
+    if (!element || element.localName !== tags[id]) throw new Error(`Expected <${tags[id]}> with id "${id}".`);
+    return element as HTMLElementTagNameMap[(typeof tags)[K]];
+}
+
+export type Child = Node | string | number | null | undefined;
+
+export function h<K extends keyof HTMLElementTagNameMap>(tag: K, className: string | null, ...children: Child[]) {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    for (const child of children) {
+        if (child == null) continue;
+        element.append(child instanceof Node ? child : document.createTextNode(String(child)));
+    }
+    return element;
+}

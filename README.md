@@ -37,10 +37,10 @@ Two directions, switchable on the page:
 - **JSON → CBOR** — paste JSON and get deterministic CBOR as hexadecimal,
   under §3.2 of the same document. Property values that read as metrological
   values (`"1.10 kWh"`, `"(1234.567 ±12.3) kWh, k=2, p=0.95, dist=normal"`)
-  are converted to CBOR tag 44252. Every number keeps the digits it was
-  written with: integers of any size stay exact, a number with a fractional
-  part becomes a decimal fraction (tag 4) rather than a binary float, and a
-  key given twice is refused rather than silently overwritten.
+  are converted to CBOR tag 44252. Integers stay exact and fractional
+  numbers use decimal fractions (tag 4). JSON numbers may have up to 1,000
+  mantissa digits, including zeros added by a positive exponent. Duplicate
+  keys are rejected.
 
 Built on [@vanaheimr/metrological-cbor](https://www.npmjs.com/package/@vanaheimr/metrological-cbor)
 and [@vanaheimr/cose](https://www.npmjs.com/package/@vanaheimr/cose).
@@ -60,10 +60,24 @@ including headers and breaks. Inside chunked byte strings the highlight
 skips the chunk headers. The hex view displays 256 bytes per page and
 **Copy** copies the entire document.
 
+Use **Go to byte** in the status line to focus the reported byte, even on
+another hex page. The viewer marks errors in red and warnings in amber.
+If decoding fails, it still shows the original bytes. **Go to end** targets
+the boundary after the last byte when input is missing. **Show item** on
+a reading or signature jumps to the start of the affected CBOR item and
+reveals its row in Structure. A failed signature check alone cannot identify
+which byte changed.
+
 The comparison uses the codec's deterministic re-encoding of the outer
 document. Byte strings, including signed payloads, keep their contents.
 Underlined bytes differ at that offset. Use **Show first difference** to
 jump to the first mismatch or download the deterministic variant separately.
+
+The validator follows nested COSE_Sign1 and COSE_Sign messages in CBOR
+payloads, including messages stored as individual byte strings. The page
+and JSON report use the same paths for each signature and reading, such as
+`$ » payload.readings[0] » payload.energy`. Each signature needs its own
+matching key or certificate.
 
 For a detached COSE_Sign1 or COSE_Sign, select the exact original payload
 file in **Signatures**. One file applies to all detached signatures and
@@ -81,13 +95,27 @@ Editing or replacing the CBOR clears the external payload.
 
 ## Reading the results
 
+The canonical text and JSON omit a coverage factor equal to one, including
+`k=1.00`. Other factors retain their scale. Re-encoding the text can therefore
+change the bytes. Use the original binary download for signed records.
+
 **Export report (JSON)** saves a local versioned report with
-`schemaVersion`, `generatedAt`, `validator`, `mode`, `verdict` and `document`.
+`schemaVersion`, `generatedAt`, `validator`, `mode`, `verdict`, `diagnostics` and `document`.
 The document records byte counts, encoding differences, readings and
 individual signature checks. A parsing failure has a null document and
 an error verdict. Check the signature statuses separately from the CBOR
 verdict. Reports omit raw input files and key fields but may contain
 measurement values, paths, key identifiers, certificate names and errors.
+
+The `diagnostics` array is empty for a clean run. Each entry contains
+`severity` (`error` or `warning`), `source`, `code`, `message`, an optional
+specification `clause` and document `path` (both nullable), plus `byteOffset`
+and `location`. Offsets count from zero in the original binary input,
+including the headers around nested payloads. A `byte` location records
+where the decoder detected the problem. An `item` location identifies the
+start of a reading or COSE structure. An `end` location equals the input
+length. Both location fields are null when no reliable CBOR position exists,
+for example for malformed JSON or a key supplied separately.
 
 The extended JSON rendering keeps unknown tag numbers up to
 `9007199254740991` numeric. Larger tags use decimal strings so a JSON
@@ -102,6 +130,27 @@ validate the chain at the current time. The message earns a trusted verdict
 only when the complete COSE verification against that anchor succeeds.
 A valid chain can still accompany a changed message. The validator uses
 the supplied anchors only and does not check revocation.
+
+### Validating an exported report
+
+The [version 1 JSON Schema](schemas/validation-report-v1.schema.json) uses
+Draft 2020-12 and has no external schema dependencies. After `npm ci`, run
+the following command from the repository root with the path to your export.
+
+```sh
+npm run validate:report -- validation.json
+```
+
+The command runs Ajv locally, including date-time validation. Exit code
+`0` means the file matches the schema, `1` indicates a schema violation and
+`2` indicates a usage, file or JSON parsing error. A report that describes
+invalid CBOR can be a valid report. Inspect `verdict.kind`, `diagnostics` and
+the individual signature checks to determine the validation outcome.
+Schema validation alone cannot establish that the input or signatures are genuine.
+
+The schema accepts earlier version 1 reports without `diagnostics`. Current
+exports always include the array. All objects have closed property sets.
+The schema and Ajv stay outside the three files deployed to the browser.
 
 ## Processing limits
 
@@ -165,20 +214,29 @@ npm run verify
 | --- | --- |
 | `npm run lint` | ESLint for application, tooling and test code |
 | `npm run format:check` | Prettier check. Use `npm run format` to apply the formatting |
-| `npm run typecheck` | TypeScript strict checking of JSDoc in `src/*.mjs` with the Vanaheimr types |
-| `npm run test:unit` | Standalone Node tests for conversion, limits, offsets and reporting |
+| `npm run typecheck` | Strict TypeScript checks for the application and the worker with the Vanaheimr types |
+| `npm run test:unit` | Standalone Node tests for worker responses, conversion, limits, offsets, reporting and schema validation |
 
-The DOM and worker entry point remain JavaScript outside the initial
-strict type-checking scope. New checked modules can use the same
-`.mjs` convention without a separate compilation step.
+The application uses TypeScript throughout `src/`. Webpack bundles the
+TypeScript sources directly. Node runs the same modules in the unit tests.
+Keep syntax erasable and use explicit `.ts` extensions for local imports.
+ESLint checks executable code after Node strips types, preserving source
+positions. TypeScript checks types and unused imports.
+
+`index.ts` starts the page or worker from the same bundle. `model.ts` defines
+the request and response shared between `app.ts` and `worker.ts`. A separate
+`tsconfig.worker.json` checks the worker and its dependencies without DOM
+types. `validation.ts` coordinates decoding, readings and signature checks.
+`signatures.ts` delegates cryptography to COSE. The page renders the result
+through `results.ts`, `tree.ts` and `inspector.ts`.
 
 After building, `verify` checks that `dist/` holds exactly the three deployable files,
 loads nothing from another host and carries its license notices, and then drives the built page in a real
 browser with [Playwright](https://playwright.dev): the worked examples of the
 codec's README decode to the readings they document, malformed and
 non-deterministic CBOR is refused or flagged, a tag 44252 that is not a valid
-metrological value fails validation, JSON round-trips through CBOR unchanged
-with every digit of every number, a COSE signature or countersignature verifies
+metrological value fails validation, JSON numbers retain their precision
+within the codec limits, a COSE signature or countersignature verifies
 with the right key or certificate and fails once the message is altered, and the
 COSE-signed example verifies in Node with the key it was made from. Any page
 error or console error fails the test it happened in. `BROWSERS=all` runs

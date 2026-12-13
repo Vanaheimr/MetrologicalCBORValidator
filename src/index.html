@@ -91,13 +91,13 @@
                 ></textarea>
                 <p class="input-note" id="dropHint">Drop a binary CBOR file here or use Open .cbor.</p>
                 <p id="encodeNote" class="input-note" hidden>
-                    Every number keeps the digits it was written with (<a
+                    JSON numbers accept up to 1,000 mantissa digits, including zeros added by a positive exponent. Under
+                    <a
                         href="https://github.com/OpenChargingTechnology/Whitepapers/tree/master/MetrologicalCBOR"
                         rel="noopener"
                         >metrological-text.md</a
-                    >&nbsp;§3.2): integers of any size stay integers, a number with a fractional part becomes an exact
-                    decimal fraction (CBOR&nbsp;tag&nbsp;4) rather than a binary float, and a key that appears twice is
-                    an error.
+                    >&nbsp;§3.2, integers stay exact and fractional numbers use decimal fractions
+                    (CBOR&nbsp;tag&nbsp;4). Duplicate keys are rejected.
                 </p>
                 <details class="limits">
                     <summary>Processing limits</summary>
@@ -187,8 +187,9 @@
                             <button type="button" id="nextBytes" class="action">Next</button>
                         </div>
                         <div id="hexOut" class="hexdump" role="group" aria-label="Hexadecimal bytes"></div>
+                        <div id="byteEnd" class="byte-note" tabindex="-1" hidden></div>
                         <p class="byte-note" id="selection" role="status"></p>
-                        <p class="byte-note">
+                        <p class="byte-note" id="byteHint">
                             Offsets start at 0. Select a byte or a row in Structure. Arrow keys move the selection.
                         </p>
                         <div id="comparison">

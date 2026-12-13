@@ -428,7 +428,28 @@ textarea#input::placeholder {
     padding: 1px 8px;
     border-radius: 999px;
     border: 1px solid currentColor;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
+    max-width: 100%;
+}
+
+.byte-jump {
+    color: inherit;
+    background: transparent;
+    font: inherit;
+    font-weight: 600;
+    border: 1px solid currentColor;
+    border-radius: 6px;
+    padding: 4px 9px;
+    cursor: pointer;
+}
+.byte-jump:hover {
+    text-decoration: underline;
+}
+#status .byte-jump {
+    margin-left: auto;
+}
+#results .columns:has(#treePanel[hidden]) {
+    grid-template-columns: minmax(0, 1fr);
 }
 
 /* --------------------------------------------------------------------------
@@ -593,6 +614,23 @@ button.copy:hover {
 }
 .hexdump button:focus-visible {
     z-index: 1;
+}
+.hexdump button.byte-error,
+#byteEnd {
+    color: var(--error-fg);
+    background: var(--error-bg);
+    box-shadow: inset 0 0 0 2px var(--error-fg);
+}
+.hexdump button.byte-warning {
+    color: var(--warn-fg);
+    background: var(--warn-bg);
+    box-shadow: inset 0 0 0 2px var(--warn-fg);
+}
+#byteEnd {
+    padding: 8px;
+    margin: 8px 12px;
+    border-radius: 4px;
+    overflow-wrap: anywhere;
 }
 .tree .offset {
     font: 11px var(--mono);

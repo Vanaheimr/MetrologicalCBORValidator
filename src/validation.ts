@@ -1,0 +1,199 @@
+import {
+    decode as decodeCbor,
+    bytesToHex,
+    diagnostic,
+    jsonTextToMcbor,
+    McborError,
+} from '@vanaheimr/metrological-cbor';
+import { checkJson, checkOutput, decoderLimits, inspectDocument, limit } from './limits.ts';
+import { parseBinaryInput, compareEncoding, validateFileSize, utf8 } from './conversion.ts';
+import { locateBytes } from './offsets.ts';
+import { isFailed, signatureSummary } from './report.ts';
+import type { CborValue } from '@vanaheimr/metrological-cbor';
+import type {
+    Diagnostic,
+    Signature,
+    Reading,
+    ValidationRequest,
+    ValidationResponse,
+    ValidationError,
+    Verdict,
+} from './model.ts';
+import { errorMessage, diagnosticDetails, decoderIssue, failure, issue } from './errors.ts';
+import { COSE_TAGS } from './content.ts';
+import { collectReadings } from './readings.ts';
+import { collectSignatures, readVerificationKey } from './signatures.ts';
+import { JSON_TOKEN, prepareJson } from './json.ts';
+
+type Limits = ReturnType<typeof decoderLimits>;
+interface ParsedInput {
+    value: CborValue;
+    bytes: Uint8Array;
+    encoding: string;
+    strictError?: Diagnostic;
+}
+
+function decodingFailure(error: unknown, bytes: Uint8Array) {
+    const diagnostic = decoderIssue(error, bytes);
+    if (diagnostic.code === 'ERR_CBOR_LIMIT_EXCEEDED') {
+        diagnostic.source = 'limit';
+        return failure(diagnostic, `Processing limit exceeded. ${diagnostic.message}`, bytes);
+    }
+    if (diagnostic.code === 'ERR_CBOR_TRAILING_DATA' && diagnostic.byteOffset !== null) {
+        const extra = bytes.length - diagnostic.byteOffset;
+        diagnostic.message = `${extra} extra byte${extra === 1 ? '' : 's'} after the decoded item (at byte ${diagnostic.byteOffset}).`;
+    }
+    return failure(diagnostic, `Invalid CBOR: ${diagnostic.message}`, bytes);
+}
+
+function decodeInput(text: string, limits: Limits, binary: Uint8Array | null): ParsedInput | ValidationError {
+    let input;
+    try {
+        input = binary ? { bytes: binary, encoding: 'file' } : parseBinaryInput(text);
+    } catch (error) {
+        return failure(issue('input', 'ERR_INPUT_ENCODING', error));
+    }
+    try {
+        return { ...input, value: decodeCbor(input.bytes, { strict: true, limits }) };
+    } catch (strictError) {
+        if (!(strictError instanceof McborError)) throw strictError;
+        if (strictError.code === 'ERR_CBOR_LIMIT_EXCEEDED') return decodingFailure(strictError, input.bytes);
+        try {
+            return {
+                ...input,
+                value: decodeCbor(input.bytes, { strict: false, limits }),
+                strictError: decoderIssue(strictError, input.bytes, true),
+            };
+        } catch (error) {
+            return decodingFailure(error, input.bytes);
+        }
+    }
+}
+
+function encodeInput(text: string, detect: boolean, limits: Limits): ParsedInput | ValidationError {
+    checkJson(text, limits.maxDepth, JSON_TOKEN);
+    let bytes;
+    try {
+        bytes = jsonTextToMcbor(text, { readings: detect ? 'auto' : 'none' });
+    } catch (error) {
+        const malformed =
+            error instanceof McborError &&
+            error.code === 'ERR_JSON_TYPE' &&
+            errorMessage(error).startsWith('The JSON text is malformed');
+        return failure(
+            issue('json', 'ERR_JSON_ENCODE', error),
+            malformed
+                ? `Invalid JSON: ${errorMessage(error)}`
+                : `Cannot express this document as CBOR: ${errorMessage(error)}`
+        );
+    }
+    // Generated tags and decimal fractions also count towards the budget.
+    return { bytes, encoding: 'JSON', value: decodeCbor(bytes, { strict: true, limits }) };
+}
+
+function decodeVerdict(input: ParsedInput, readings: Reading[], signatures: Signature[]): Verdict {
+    const invalid = readings.filter((reading) => !reading.ok);
+    const failedEntry = signatures.find(isFailed);
+    if (invalid.length)
+        return {
+            kind: 'error',
+            message:
+                `Well-formed CBOR, but ${
+                    invalid.length === 1
+                        ? 'a tag-44252 item is not a valid metrological value'
+                        : `${invalid.length} tag-44252 items are not valid metrological values`
+                }` + ` — ${invalid[0].path}: ${invalid[0].text}`,
+            details: diagnosticDetails(invalid[0].diagnostic),
+        };
+    if (failedEntry) {
+        const failure = failedEntry.lines.find((line) => line.kind === 'error')?.text ?? failedEntry.title;
+        const reason = failedEntry.trustFailure ? 'certificate trust failed' : 'a signature does not verify';
+        return { kind: 'error', message: `Well-formed CBOR, but ${reason} — ${failedEntry.path}: ${failure}` };
+    }
+
+    const summary = signatureSummary(signatures);
+    if (input.strictError)
+        return {
+            kind: 'warn',
+            message: [`Well-formed CBOR, but not the deterministic encoding: ${input.strictError.message}`, summary]
+                .filter(Boolean)
+                .join(' · '),
+            details: [...diagnosticDetails(input.strictError), 'decoded leniently'],
+        };
+
+    return {
+        kind: signatures.some((entry) => entry.trust === 'unchecked') ? 'warn' : 'ok',
+        message: [
+            'Valid CBOR — deterministic encoding',
+            `${input.bytes.length} bytes (${input.encoding})`,
+            readings.length && `${readings.length} reading${readings.length === 1 ? '' : 's'}`,
+            summary,
+        ]
+            .filter(Boolean)
+            .join(' · '),
+    };
+}
+
+// Worker boundary. Only display data crosses back to the page, never
+// parsed keys, certificate objects or library-specific error instances.
+export function analyze({
+    mode,
+    text,
+    keyText,
+    detect,
+    maxDepth,
+    maxKiB,
+    binary,
+    payload,
+}: ValidationRequest): ValidationResponse {
+    if (binary) validateFileSize(binary.length, maxKiB);
+    if (payload) validateFileSize(payload.length, maxKiB);
+    if (!binary && utf8(text).length > maxKiB * 1024) limit(`Input text exceeds ${maxKiB} KiB.`);
+
+    const decode = mode === 'decode';
+    const limits = decoderLimits(maxDepth);
+    const input = decode ? decodeInput(text, limits, binary) : encodeInput(text, detect, limits);
+    if ('error' in input) return input;
+
+    const { value, bytes } = input;
+    const strict = !input.strictError;
+    const { embedded, content } = inspectDocument(value, maxDepth, COSE_TAGS);
+    const locations = locateBytes(bytes, value, embedded);
+    const readings = collectReadings(value, strict, content, locations);
+    const supplied = readVerificationKey(keyText);
+    const signatures = collectSignatures(value, supplied, payload, content, locations);
+    const diagnostics: Diagnostic[] = [];
+    for (const reading of readings) if (!reading.ok) diagnostics.push(reading.diagnostic);
+    for (const entry of signatures) if (entry.diagnostic) diagnostics.push(entry.diagnostic);
+    if (input.strictError) diagnostics.push(input.strictError);
+    if (supplied.error) diagnostics.push(issue('key', 'ERR_VERIFICATION_KEY', supplied.error));
+
+    const verification = { descriptions: supplied.keys.map((key) => key.description), error: supplied.error };
+    const verdict: Verdict = decode
+        ? decodeVerdict(input, readings, signatures)
+        : {
+              kind: 'ok',
+              message:
+                  `Encoded to ${bytes.length} bytes of deterministic CBOR` +
+                  (detect
+                      ? ` · ${readings.length} reading${readings.length === 1 ? '' : 's'} converted to tag 44252`
+                      : ' · reading detection off'),
+          };
+    checkOutput(JSON.stringify({ readings, signatures, verification }));
+    return {
+        value,
+        strict,
+        embedded,
+        readings,
+        signatures,
+        verification,
+        verdict,
+        bytes,
+        locations,
+        diagnostics,
+        comparison: compareEncoding(bytes, value),
+        diag: checkOutput(diagnostic(value)),
+        json: decode ? prepareJson(value) : null,
+        hex: checkOutput(bytesToHex(bytes)),
+    };
+}

@@ -1,0 +1,179 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Vanaheimr/MetrologicalCBORValidator/master/schemas/validation-report-v1.schema.json",
+  "title": "Metrological CBOR Validator report, version 1",
+  "description": "A local validation result for one CBOR or JSON input. Signature checks are independent of the overall CBOR verdict.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "generatedAt", "validator", "mode", "verdict", "document"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "generatedAt": { "type": "string", "format": "date-time" },
+    "validator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "metrologicalCbor", "cose"],
+      "properties": {
+        "version": { "$ref": "#/$defs/text" },
+        "metrologicalCbor": { "$ref": "#/$defs/text" },
+        "cose": { "$ref": "#/$defs/text" }
+      }
+    },
+    "mode": { "enum": ["decode", "encode"] },
+    "verdict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "message"],
+      "properties": {
+        "kind": { "enum": ["ok", "warn", "error"] },
+        "message": { "$ref": "#/$defs/text" },
+        "details": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "diagnostics": {
+      "description": "Current exports always include this array. Older version 1 reports may omit it.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/diagnostic" }
+    },
+    "document": {
+      "description": "Null if processing stopped before producing a document. Semantic failures can still have a document.",
+      "anyOf": [{ "$ref": "#/$defs/document" }, { "type": "null" }]
+    }
+  },
+  "if": { "properties": { "document": { "type": "null" } } },
+  "then": {
+    "properties": {
+      "verdict": { "type": "object", "properties": { "kind": { "const": "error" } } },
+      "diagnostics": {
+        "type": "array",
+        "contains": { "type": "object", "properties": { "severity": { "const": "error" } } }
+      }
+    }
+  },
+  "$defs": {
+    "text": { "type": "string", "minLength": 1 },
+    "path": { "type": "string", "pattern": "^\\$", "description": "Display path starting at the outer CBOR item." },
+    "count": { "type": "integer", "minimum": 0 },
+    "diagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["severity", "source", "code", "clause", "message", "path", "byteOffset", "location"],
+      "properties": {
+        "severity": { "enum": ["error", "warning"] },
+        "source": {
+          "enum": ["cbor", "encoding", "reading", "signature", "key", "json", "input", "limit", "validator"]
+        },
+        "code": { "$ref": "#/$defs/text" },
+        "clause": { "type": ["string", "null"] },
+        "message": { "$ref": "#/$defs/text" },
+        "path": { "anyOf": [{ "$ref": "#/$defs/path" }, { "type": "null" }] },
+        "byteOffset": {
+          "description": "Zero-based offset in the original binary input, including nested CBOR headers."
+        },
+        "location": { "description": "Decoder position, item start, end of input or no reliable CBOR position." }
+      },
+      "oneOf": [
+        { "properties": { "location": { "type": "null" }, "byteOffset": { "type": "null" } } },
+        { "properties": { "location": { "enum": ["byte", "end", "item"] }, "byteOffset": { "$ref": "#/$defs/count" } } }
+      ]
+    },
+    "document": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bytes",
+        "strict",
+        "deterministic",
+        "deterministicBytes",
+        "firstDifference",
+        "detachedPayloadBytes",
+        "keyError",
+        "readings",
+        "signatures"
+      ],
+      "properties": {
+        "bytes": { "type": "integer", "minimum": 1 },
+        "strict": { "type": "boolean" },
+        "deterministic": { "type": "boolean" },
+        "deterministicBytes": { "type": "integer", "minimum": 1 },
+        "firstDifference": { "description": "First differing byte, or null if both encodings are identical." },
+        "detachedPayloadBytes": { "anyOf": [{ "$ref": "#/$defs/count" }, { "type": "null" }] },
+        "keyError": { "type": ["string", "null"] },
+        "readings": { "type": "array", "items": { "$ref": "#/$defs/reading" } },
+        "signatures": { "type": "array", "items": { "$ref": "#/$defs/signature" } }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "deterministic": { "const": true } } },
+          "then": { "properties": { "firstDifference": { "type": "null" } } },
+          "else": { "properties": { "firstDifference": { "$ref": "#/$defs/count" } } }
+        },
+        {
+          "if": { "properties": { "detachedPayloadBytes": { "type": "integer" } } },
+          "then": {
+            "properties": {
+              "signatures": {
+                "type": "array",
+                "contains": { "type": "object", "properties": { "detached": { "const": true } } }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "reading": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "ok", "text", "note"],
+      "properties": {
+        "path": { "$ref": "#/$defs/path" },
+        "ok": { "type": "boolean" },
+        "text": { "$ref": "#/$defs/text" },
+        "note": { "type": ["string", "null"] }
+      }
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "text"],
+      "properties": {
+        "kind": { "enum": ["ok", "warn", "error", "idle"] },
+        "text": { "$ref": "#/$defs/text" }
+      }
+    },
+    "hasError": {
+      "type": "array",
+      "contains": { "type": "object", "properties": { "kind": { "const": "error" } } }
+    },
+    "hasSuccess": {
+      "type": "array",
+      "contains": { "type": "object", "properties": { "kind": { "const": "ok" } } }
+    },
+    "signature": {
+      "description": "One signer or countersigner. Trust records certificate validation separately from signature status.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "title", "detached", "status", "trust", "checks"],
+      "properties": {
+        "path": { "$ref": "#/$defs/path" },
+        "title": { "$ref": "#/$defs/text" },
+        "detached": { "type": "boolean" },
+        "status": { "enum": ["failed", "verified", "untrusted", "unchecked"] },
+        "trust": { "enum": [null, "unchecked", "trusted", "failed"] },
+        "checks": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/check" } }
+      },
+      "if": { "properties": { "checks": { "$ref": "#/$defs/hasError" } } },
+      "then": { "properties": { "status": { "const": "failed" }, "trust": { "enum": [null, "failed", "unchecked"] } } },
+      "else": {
+        "if": { "properties": { "checks": { "$ref": "#/$defs/hasSuccess" } } },
+        "then": {
+          "oneOf": [
+            { "properties": { "status": { "const": "verified" }, "trust": { "enum": [null, "trusted"] } } },
+            { "properties": { "status": { "const": "untrusted" }, "trust": { "const": "unchecked" } } }
+          ]
+        },
+        "else": { "properties": { "status": { "const": "unchecked" }, "trust": { "type": "null" } } }
+      }
+    }
+  }
+}

@@ -13,6 +13,8 @@ import { generateKeyPairSync } from 'node:crypto';
 import { rootCertificates } from 'node:tls';
 import { bytesToHex, hexToBytes, jsonTextToMcbor } from '@vanaheimr/metrological-cbor';
 import { CoseSign, CoseSign1, CoseKey, CoseCurves, CoseAlgorithms } from '@vanaheimr/cose';
+import { signedRecord, publicKeys } from './fixtures/signed-record.mjs';
+import { assertCurrentReport } from './report-schema.mjs';
 
 const require = createRequire(import.meta.url);
 
@@ -110,6 +112,15 @@ test.describe('CBOR → JSON', () => {
         await expect(page.locator('.reading-chip')).toHaveCount(2);
     });
 
+    test('omits k=1.00 in text while preserving the original CBOR bytes', async ({ page }) => {
+        const hex = 'D9ACDC84C482211959D80500A201C482210C02C482211864';
+        await input(page).fill(hex);
+        await expect(readingTexts(page)).toHaveText(['(230.00 ±0.12) V']);
+        expect(await shownJson(page)).toBe('(230.00 ±0.12) V');
+        await expect(page.locator('#compareStatus')).toContainText('Identical');
+        expect(bytesToHex((await download(page, 'downloadCbor')).data)).toBe(hex);
+    });
+
     test('writes the JSON text of the specification, with every digit', async ({ page }) => {
         // {"n": 18446744073709551615}: beyond 2^53, where a JavaScript number
         // would already have rounded it.
@@ -180,7 +191,9 @@ test.describe('CBOR → JSON', () => {
             await input(page).fill(text);
             await expect(status(page), text).toContainText(message);
             await expect(status(page), text).toHaveClass(/\berror\b/);
-            await expect(results(page), text).toBeHidden();
+            await expect(page.locator('#treePanel'), text).toBeHidden();
+            await expect(page.locator('#jsonPanel'), text).toBeHidden();
+            await expect(page.locator('#hexPanel'), text).toBeVisible({ visible: message.startsWith('ERR_CBOR') });
         }
     });
 
@@ -230,12 +243,48 @@ test.describe('CBOR → JSON', () => {
         await expect(status(page)).toContainText('1 signature verified');
     });
 
+    test('shows all signatures and readings in the 713-byte COSE.TS transaction and its report', async ({ page }) => {
+        const { station, operator, meter } = publicKeys;
+        const meterPaths = ['$ » payload.readings[0]', '$ » payload.readings[1]'];
+        const paths = ['$', '$[1][11]', ...meterPaths];
+        const readings = [
+            '(1234.567 ±12.3) kWh, k=2, p=0.95, dist=normal',
+            '(1259.869 ±12.6) kWh, k=2, p=0.95, dist=normal',
+        ].map((text, i) => ({ text, path: meterPaths[i] + ' » payload.energy', ok: true }));
+
+        await input(page).fill(signedRecord);
+        await verifyKey(page).fill([station, operator].join('\n'));
+        await expect(signatures(page)).toHaveClass([/sig-verified/, /sig-verified/, /sig-pending/, /sig-pending/]);
+        await expect(signatures(page).locator('.sig-path')).toHaveText(paths);
+        await expect(signatures(page).locator('.sig-title')).toContainText([
+            'COSE_Sign1 · ES256 · kid 4F4E4267CBA43440',
+            'Countersignature · ES384 · kid 6B1F337BA0EC88BB',
+            'COSE_Sign1 · ESB256 · kid C6738177A6E6D04B',
+            'COSE_Sign1 · ESB256 · kid C6738177A6E6D04B',
+        ]);
+        await expect(readingTexts(page)).toHaveText(readings.map((r) => r.text));
+        await expect(page.locator('.reading-path')).toHaveText(readings.map((r) => r.path));
+
+        await verifyKey(page).fill([station, operator, meter].join('\n'));
+        await expect(status(page)).toContainText('4 signatures verified');
+        await expect(signatures(page)).toHaveClass(paths.map(() => /sig-verified/));
+        const report = JSON.parse((await download(page, 'exportReport')).data);
+        expect(report.document).toMatchObject({
+            bytes: 713,
+            signatures: paths.map((path) => ({ path, status: 'verified' })),
+            readings,
+        });
+    });
+
     test('fails a COSE_Sign1 whose signature does not match the key', async ({ page }) => {
         await page.getByRole('button', { name: 'COSE-signed record' }).click();
         await input(page).fill(flipLastDigit(await input(page).inputValue()));
         await expect(status(page)).toHaveClass(/\berror\b/);
         await expect(status(page)).toContainText('a signature does not verify');
         await expect(signatures(page)).toHaveClass(/\bsig-failed\b/);
+        await signatures(page).locator('.byte-jump').click();
+        await expect(page.locator('#hexOut [data-byte="0"]')).toBeFocused();
+        await expect(page.locator('#tree .selected')).toContainText('COSE_Sign1');
 
         // Without a key nothing is claimed either way.
         await verifyKey(page).fill('');
@@ -397,6 +446,8 @@ test.describe('CBOR → JSON', () => {
         await expect(signatures(page)).toContainText('Signature valid for the embedded certificate');
         await expect(signatures(page)).toContainText('Certificate chain not checked');
         await expect(signatures(page)).toContainText('Trust not established');
+        const untrusted = JSON.parse((await download(page, 'exportReport')).data);
+        expect(untrusted.document.signatures[0]).toMatchObject({ status: 'untrusted', trust: 'unchecked' });
 
         // The certificate, read from the message in Node and handed back as
         // PEM, is the trust anchor the chain is then walked to.
@@ -418,6 +469,8 @@ test.describe('CBOR → JSON', () => {
         await expect(status(page)).toHaveClass(/\bok\b/);
         await expect(status(page)).toContainText('1 signature verified · 1 trusted via supplied certificate');
         await expect(signatures(page)).toHaveClass(/\bsig-verified\b/);
+        const trusted = JSON.parse((await download(page, 'exportReport')).data);
+        expect(trusted.document.signatures[0]).toMatchObject({ status: 'verified', trust: 'trusted' });
 
         // Even a valid chain cannot vouch for a changed message.
         await input(page).fill(flipLastDigit(await input(page).inputValue()));
@@ -438,6 +491,8 @@ test.describe('CBOR → JSON', () => {
         await expect(signatures(page)).toContainText('Certificate chain validation failed');
         await expect(signatures(page)).toContainText('Message not trusted');
         await expect(status(page)).toContainText('certificate trust failed');
+        const failed = JSON.parse((await download(page, 'exportReport')).data);
+        expect(failed.document.signatures[0]).toMatchObject({ status: 'failed', trust: 'failed' });
         await expect(status(page)).not.toContainText('signature does not verify');
         await expect(page.locator('#sigMeta')).not.toContainText('verified');
     });
@@ -475,7 +530,15 @@ test.describe('processing limits', () => {
         for (const hex of ['81818100', '9F818100FF', 'D818428100']) {
             await input(page).fill(hex);
             await expect(status(page)).toContainText('Nesting deeper than 2 levels');
-            await expect(results(page)).toBeHidden();
+            await expect(page.locator('#treePanel')).toBeHidden();
+            if (hex === 'D818428100') {
+                // This limit spans outer and embedded CBOR. No outer decoder offset is available.
+                await expect(results(page)).toBeHidden();
+                await expect(status(page).getByRole('button')).toHaveCount(0);
+            } else {
+                await expect(page.locator('#hexOut [data-byte="3"]')).toHaveClass(/byte-error/);
+                await expect(page.locator('#hexMeta')).toHaveText(`${hex.length / 2} bytes`);
+            }
         }
         await page.locator('#modeEncode').click();
         await input(page).fill(JSON.stringify([['[[[ " ]]]']]));
@@ -616,6 +679,17 @@ test.describe('JSON → CBOR', () => {
         await expect(status(page)).toContainText('the same key twice');
     });
 
+    test('accepts 1,000 mantissa digits and rejects excess digits including exponent padding', async ({ page }) => {
+        const digits = '9'.repeat(1000);
+        await input(page).fill(digits);
+        await expect(page.locator('#diagOut')).toHaveText(digits);
+        for (const number of [digits + '9', '1e1000']) {
+            await input(page).fill(number);
+            await expect(status(page)).toContainText('ERR_JSON_PRECISION');
+            await expect(results(page)).toBeHidden();
+        }
+    });
+
     test('round-trips a document through CBOR and back', async ({ page }) => {
         const document = {
             meter: '1ISA0000000042',
@@ -669,6 +743,9 @@ test.describe('accessibility', () => {
             ).toEqual([]);
         };
         await audit();
+        await input(page).fill('81FF');
+        await expect(status(page)).toContainText('ERR_CBOR_MALFORMED');
+        await audit();
         await page.getByRole('button', { name: 'COSE with certificate' }).click();
         await expect(page.locator('.sig-untrusted')).toBeVisible();
         await audit();
@@ -686,10 +763,74 @@ async function download(page, id) {
     const stream = await file.createReadStream();
     const chunks = [];
     for await (const chunk of stream) chunks.push(chunk);
-    return { name: file.suggestedFilename(), data: Buffer.concat(chunks) };
+    const data = Buffer.concat(chunks);
+    if (id === 'exportReport') assertCurrentReport(JSON.parse(data));
+    return { name: file.suggestedFilename(), data };
 }
 
 test.describe('binary files, byte inspector and reports', () => {
+    test('jumps to the original failing byte across pages and clears stale results', async ({ page }) => {
+        await input(page).fill('1817');
+        await expect(status(page)).toContainText('ERR_CBOR_NON_PREFERRED');
+        await status(page).getByRole('button', { name: 'Go to byte 0' }).click();
+        await expect(page.locator('#hexOut .byte-warning')).toBeFocused();
+        await expect(page.locator('#tree .selected .offset')).toHaveText('@0–1');
+
+        const buffer = Buffer.from('590100' + '00'.repeat(256) + 'FF', 'hex');
+        await page.locator('#binaryFile').setInputFiles({ name: 'invalid.cbor', mimeType: 'application/cbor', buffer });
+        await expect(status(page)).toContainText('ERR_CBOR_TRAILING_DATA');
+        await expect(page.locator('#bytePage')).toHaveText('Bytes 256–259');
+        for (const id of ['treePanel', 'jsonPanel', 'diagPanel', 'comparison', 'downloadCbor'])
+            await expect(page.locator('#' + id)).toBeHidden();
+        await page.locator('#prevBytes').click();
+        await expect(page.locator('#bytePage')).toHaveText('Bytes 0–255');
+        await status(page).getByRole('button', { name: 'Go to byte 259' }).press('Enter');
+        const byte = page.locator('#hexOut [data-byte="259"]');
+        await expect(byte).toBeFocused();
+        await expect(byte).toHaveClass(/byte-error/);
+        await expect(byte).toHaveText('FF');
+        const report = JSON.parse((await download(page, 'exportReport')).data);
+        expect(report.document).toBeNull();
+        expect(report.diagnostics).toMatchObject([
+            { severity: 'error', source: 'cbor', code: 'ERR_CBOR_TRAILING_DATA', byteOffset: 259, location: 'byte' },
+        ]);
+        expect(JSON.stringify(report)).not.toContain('00'.repeat(50));
+        await input(page).fill('01');
+        await expect(status(page)).toHaveClass(/\bok\b/);
+        await expect(page.locator('.byte-jump, .byte-error, .byte-warning')).toHaveCount(0);
+        await expect(page.locator('#treePanel')).toBeVisible();
+        await expect(page.locator('#jsonOut')).toHaveText('1');
+    });
+
+    test('marks EOF without accusing the last byte or moving focus while typing', async ({ page }) => {
+        await input(page).fill('18');
+        await expect(page.locator('#byteEnd')).toContainText('End of input at byte 1');
+        await expect(input(page)).toBeFocused();
+        await expect(page.locator('#hexOut .byte-error')).toHaveCount(0);
+        await status(page).getByRole('button', { name: 'Go to end (byte 1)' }).click();
+        await expect(page.locator('#byteEnd')).toBeFocused();
+        await input(page).fill('FF');
+        await expect(page.locator('#byteEnd')).toBeHidden();
+        await expect(page.locator('#hexOut .byte-error')).toHaveText('FF');
+        await input(page).fill('FFF');
+        await expect(status(page)).toContainText('odd number');
+        await expect(status(page).getByRole('button')).toHaveCount(0);
+        await expect(results(page)).toBeHidden();
+    });
+
+    test('navigates independently to every invalid reading and exports all paths', async ({ page }) => {
+        await input(page).fill('82D9ACDC820100D9ACDC82F93E0005');
+        await expect(status(page)).toContainText('2 tag-44252 items');
+        await page.locator('.reading-bad .byte-jump').nth(1).click();
+        await expect(page.locator('#hexOut [data-byte="7"]')).toBeFocused();
+        await expect(page.locator('#tree .selected > .offset')).toHaveText('@7–14');
+        const report = JSON.parse((await download(page, 'exportReport')).data);
+        expect(report.diagnostics).toMatchObject([
+            { code: 'ERR_UNIT_ID_RESERVED', path: '$[0]', byteOffset: 1, location: 'item', clause: '4' },
+            { code: 'ERR_VALUE_FLOAT', path: '$[1]', byteOffset: 7, location: 'item', clause: '3.1' },
+        ]);
+    });
+
     test('drops original bytes, compares them and downloads both encodings', async ({ page }) => {
         await page.locator('#modeEncode').click();
         await page.evaluate(() => {

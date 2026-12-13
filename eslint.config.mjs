@@ -1,12 +1,20 @@
 import js from '@eslint/js';
 import globals from 'globals';
+import { stripTypeScriptTypes } from 'node:module';
 
 export default [
     { ignores: ['dist/**', 'test-results/**', 'playwright-report/**'] },
     js.configs.recommended,
     { files: ['tests/**/*.spec.mjs'], languageOptions: { globals: globals.browser } },
     {
-        files: ['src/**/*.{js,mjs}'],
+        files: ['src/**/*.ts'],
+        ignores: ['**/*.d.ts'],
+        // Node's strip mode preserves source coordinates. ESLint checks the
+        // executable code and both tsc projects check the types and imports.
+        processor: {
+            preprocess: (source) => [stripTypeScriptTypes(source, { mode: 'strip' })],
+            postprocess: (messages) => messages.flat(),
+        },
         languageOptions: {
             globals: {
                 ...globals.browser,

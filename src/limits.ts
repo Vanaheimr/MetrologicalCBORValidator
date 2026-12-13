@@ -1,32 +1,28 @@
+import type { CborValue } from '@vanaheimr/metrological-cbor';
 import { CborError, decode } from '@vanaheimr/metrological-cbor';
 
-/** @typedef {import('@vanaheimr/metrological-cbor').CborValue} CborValue */
-
 const MAX_ITEMS = 10_000;
+
 const MAX_OUTPUT = 2 * 1024 * 1024;
 
 export class LimitError extends Error {}
 
-/** @param {string} message */
-export function limit(message) {
+export function limit(message: string): never {
     throw new LimitError(`Processing limit exceeded. ${message}`);
 }
 
-/** @param {string} text */
-export function checkOutput(text) {
+export function checkOutput(text: string) {
     if (text.length > MAX_OUTPUT) limit('An output exceeds 2 million characters.');
     return text;
 }
 
-/** @param {number} maxDepth */
-export function decoderLimits(maxDepth) {
+export function decoderLimits(maxDepth: number) {
     return { maxDepth, maxItems: MAX_ITEMS, maxArrayItems: MAX_ITEMS, maxMapPairs: MAX_ITEMS / 2 };
 }
 
 // Scan tokens before the lossless JSON parser allocates values. Quoted
 // brackets, escaped quotes and digits in strings do not count as structure.
-/** @param {string} text @param {number} maxDepth @param {RegExp} token */
-export function checkJson(text, maxDepth, token) {
+export function checkJson(text: string, maxDepth: number, token: RegExp) {
     let depth = 0;
     let items = 0;
     token.lastIndex = 0;
@@ -47,22 +43,36 @@ export function checkJson(text, maxDepth, token) {
     }
 }
 
+// Only try opaque byte strings inside payloads if they start with tag 18
+// or 98 and an array. Also accept longer tag encodings in lenient mode.
+function startsWithSignedMessage(bytes: Uint8Array) {
+    if (bytes[0] === 0xd2) return bytes[1] >> 5 === 4;
+    if (bytes[0] < 0xd8 || bytes[0] > 0xdb) return false;
+    const width = 1 << (bytes[0] - 0xd8);
+    return (
+        (bytes[width] === 18 || bytes[width] === 98) &&
+        bytes.subarray(1, width).every((byte) => byte === 0) &&
+        bytes[width + 1] >> 5 === 4
+    );
+}
+
 // One budget across the outer document, tag 24 and COSE byte strings.
 // Cache each decoded child so the tree and the reading list agree and
 // neither can restart the decoder with a fresh depth or item allowance.
-/** @param {CborValue} root @param {number} maxDepth @param {Record<number,{roles:string[]}>} coseTags */
-export function inspectDocument(root, maxDepth, coseTags) {
-    /** @type {Map<CborValue,CborValue>} */
-    const embedded = new Map();
+export function inspectDocument(root: CborValue, maxDepth: number, coseTags: Record<number, { roles: string[] }>) {
+    const embedded: Map<CborValue, CborValue> = new Map();
+    // The tree also displays protected headers. Only follow the links in
+    // content when looking for readings and signatures inside payloads.
+    const content: Map<CborValue, CborValue> = new Map();
     let remaining = MAX_ITEMS;
     let bytesLeft = MAX_OUTPUT;
     let decimalDigits = 0;
 
-    /** @param {CborValue} item @param {number} depth @param {string|string[]} [role] */
-    function visit(item, depth, role) {
+    function visit(item: CborValue, depth: number, role?: string | string[]) {
         if (--remaining < 0) limit('More than 10,000 data items including embedded CBOR.');
         if (depth > maxDepth) limit(`Nesting deeper than ${maxDepth} levels including embedded CBOR.`);
 
+        const nested = role === 'content' ? 'content' : undefined;
         if (item.type === 'tag') {
             if (item.tag === 4n && item.value.type === 'array' && item.value.items[0]?.type === 'int') {
                 // A few bytes of tag 4 can expand into thousands of digits.
@@ -70,12 +80,18 @@ export function inspectDocument(root, maxDepth, coseTags) {
                 if (exponent >= -65536n && exponent <= 65536n) decimalDigits += Math.abs(Number(exponent));
                 if (decimalDigits > MAX_OUTPUT) limit('Decimal expansion exceeds the output budget.');
             }
-            visit(item.value, depth + 1, item.tag === 24n ? 'embedded' : coseTags[Number(item.tag)]?.roles);
+            const roles = coseTags[Number(item.tag)]?.roles;
+            const wrapper = nested ? 'embeddedContent' : 'embedded';
+            visit(item.value, depth + 1, item.tag === 24n ? wrapper : (roles ?? nested));
+            if (roles?.includes('payload') && item.value.type === 'array') {
+                const payload = embedded.get(item.value.items[roles.indexOf('payload')]);
+                if (payload) content.set(item, payload);
+            }
         } else if (item.type === 'map') {
             for (const [key, value] of item.entries) {
                 visit(key, depth + 1);
                 const counter = role === 'unprotected' && key.type === 'int' && (key.value === 7n || key.value === 11n);
-                visit(value, depth + 1, counter ? 'counter' : undefined);
+                visit(value, depth + 1, counter ? 'counter' : nested);
             }
         } else if (item.type === 'array') {
             const list =
@@ -91,13 +107,17 @@ export function inspectDocument(root, maxDepth, coseTags) {
                         ? ['protected', 'unprotected', 'signature', 'recipients']
                         : Array.isArray(roles)
                           ? roles[i]
-                          : undefined
+                          : nested
                 )
             );
         } else if (
             item.type === 'bytes' &&
             item.value.length &&
-            (role === 'protected' || role === 'payload' || role === 'embedded')
+            (role === 'protected' ||
+                role === 'payload' ||
+                role === 'embedded' ||
+                role === 'embeddedContent' ||
+                (role === 'content' && startsWithSignedMessage(item.value)))
         ) {
             bytesLeft -= item.value.length;
             if (bytesLeft < 0) limit('Embedded CBOR exceeds 2 MiB in total.');
@@ -109,10 +129,11 @@ export function inspectDocument(root, maxDepth, coseTags) {
                 return; // A COSE payload need not be CBOR.
             }
             embedded.set(item, child);
-            visit(child, depth + 1);
+            if (nested || role === 'embeddedContent') content.set(item, child);
+            visit(child, depth + 1, role === 'payload' || role === 'embeddedContent' ? 'content' : undefined);
         }
     }
 
     visit(root, 0);
-    return embedded;
+    return { embedded, content };
 }

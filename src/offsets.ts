@@ -1,19 +1,19 @@
-/** @typedef {import('@vanaheimr/metrological-cbor').CborValue} CborValue */
-/** @typedef {{start:number, end:number, positions?:Uint32Array}} ByteRange */
+import type { CborValue } from '@vanaheimr/metrological-cbor';
+
+export interface ByteRange {
+    start: number;
+    end: number;
+    positions?: Uint32Array;
+}
 
 /** Walk already validated bytes alongside the codec model. End offsets are
  * exclusive. Only embedded byte strings need a logical-to-physical mapping,
  * since chunk headers can interrupt an embedded item.
- * @param {Uint8Array} bytes
- * @param {CborValue} root
- * @param {Map<CborValue,CborValue>} embedded
  */
-export function locateBytes(bytes, root, embedded) {
-    /** @type {Map<CborValue,ByteRange>} */
-    const locations = new Map();
+export function locateBytes(bytes: Uint8Array, root: CborValue, embedded: Map<CborValue, CborValue>) {
+    const locations: Map<CborValue, ByteRange> = new Map();
 
-    /** @param {Uint8Array} source @param {CborValue} value @param {Uint32Array} [positions] */
-    function scan(source, value, positions) {
+    function scan(source: Uint8Array, value: CborValue, positions?: Uint32Array) {
         let cursor = 0;
         function head() {
             const initial = source[cursor++];
@@ -28,8 +28,7 @@ export function locateBytes(bytes, root, embedded) {
             return { major: initial >>> 5, indefinite: ai === 31, length };
         }
 
-        /** @param {CborValue} item */
-        function visit(item) {
+        function visit(item: CborValue) {
             const start = cursor;
             let header = head();
             // The codec folds bignum tags and their byte string into one integer.
@@ -38,8 +37,7 @@ export function locateBytes(bytes, root, embedded) {
                 const child = embedded.get(item);
                 const offsets = child && item.type === 'bytes' ? new Uint32Array(item.value.length) : undefined;
                 let index = 0;
-                /** @param {number} size */
-                function chunk(size) {
+                function chunk(size: number) {
                     if (offsets) for (let n = cursor; n < cursor + size; n++) offsets[index++] = positions?.[n] ?? n;
                     cursor += size;
                 }
@@ -76,8 +74,7 @@ export function locateBytes(bytes, root, embedded) {
     return locations;
 }
 
-/** @param {ByteRange} range @param {number} offset */
-export function containsByte({ start, end, positions }, offset) {
+export function containsByte({ start, end, positions }: ByteRange, offset: number) {
     return (
         offset >= start &&
         offset < end &&
@@ -85,8 +82,7 @@ export function containsByte({ start, end, positions }, offset) {
     );
 }
 
-/** @param {ByteRange} range */
-export function rangeLabel({ start, end, positions }) {
+export function rangeLabel({ start, end, positions }: ByteRange) {
     const span = end === start + 1 ? String(start) : `${start}–${end - 1}`;
     return positions && positions.length !== end - start ? `${span} (${positions.length} data bytes)` : span;
 }
