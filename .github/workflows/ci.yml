@@ -49,6 +49,19 @@ jobs:
         # in a real browser. The script is the definition; this runs it.
         run: npm run verify
 
+      - name: Measure coverage and enforce minimums
+        id: coverage
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
+        run: npm run coverage
+
+      - name: Keep coverage reports including threshold failures
+        if: "!cancelled() && (steps.coverage.outcome == 'success' || steps.coverage.outcome == 'failure')"
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: coverage/
+          retention-days: 14
+
       - name: Keep the test report of a failed run
         if: failure()
         uses: actions/upload-artifact@v7

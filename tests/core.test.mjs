@@ -46,6 +46,17 @@ test('worker distinguishes encoding, lenient decoding and parsing failures', () 
     assert.equal(limited.diagnostics[0].byteOffset, 2);
 });
 
+test('worker keeps local offsets out of embedded limit errors and rejects oversized binary inputs', () => {
+    const nested = handleRequest({ ...request, text: 'D8184481818100', maxDepth: 2 });
+    assert.equal(nested.diagnostics[0].code, 'ERR_CBOR_LIMIT_EXCEEDED');
+    assert.equal(nested.diagnostics[0].byteOffset, null);
+    for (const field of ['binary', 'payload']) {
+        const result = handleRequest({ ...request, maxKiB: 1, [field]: new Uint8Array(1025) });
+        assert.match(result.error, /File exceeds 1 KiB/);
+        assert.equal(result.bytes, undefined);
+    }
+});
+
 test('diagnostics distinguish the first byte, EOF and errors outside CBOR', () => {
     for (const [text, source, code, location, byteOffset] of [
         ['FF', 'cbor', 'ERR_CBOR_MALFORMED', 'byte', 0],

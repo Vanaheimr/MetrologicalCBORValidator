@@ -9,7 +9,9 @@
 import { test as base, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { createRequire } from 'node:module';
-import { generateKeyPairSync } from 'node:crypto';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { rootCertificates } from 'node:tls';
 import { bytesToHex, hexToBytes, jsonTextToMcbor } from '@vanaheimr/metrological-cbor';
 import { CoseSign, CoseSign1, CoseKey, CoseCurves, CoseAlgorithms } from '@vanaheimr/cose';
@@ -54,6 +56,11 @@ const test = base.extend({
         });
         await page.goto('/');
         await use(page);
+        const coverageDir = process.env.VALIDATOR_COVERAGE_DIR;
+        if (coverageDir) {
+            const counters = await page.evaluate(() => globalThis.collectCoverage());
+            writeFileSync(join(coverageDir, 'raw', `browser-${randomUUID()}.json`), counters);
+        }
         expect(problems, 'no page errors or console errors').toEqual([]);
     },
 });
@@ -769,6 +776,51 @@ async function download(page, id) {
 }
 
 test.describe('binary files, byte inspector and reports', () => {
+    test('rejects a multi-file drop and clears the drag indicator when leaving the editor', async ({ page }) => {
+        const editor = page.locator('#editor');
+        const files = await page.evaluateHandle(() => {
+            const data = new DataTransfer();
+            for (const name of ['first.cbor', 'second.cbor']) data.items.add(new File([new Uint8Array([1])], name));
+            return data;
+        });
+        await editor.dispatchEvent('dragover', { dataTransfer: files });
+        await expect(editor).toHaveClass(/dropping/);
+        await editor.dispatchEvent('dragleave', { dataTransfer: files });
+        await expect(editor).not.toHaveClass(/dropping/);
+        await editor.dispatchEvent('drop', { dataTransfer: files });
+        await expect(status(page)).toContainText('Drop one binary CBOR file at a time');
+        await expect(input(page)).toHaveValue('');
+        await expect(results(page)).toBeHidden();
+    });
+
+    test('copies the complete hex across pages and clears the imported file', async ({ page }) => {
+        // Avoid clipboard permissions and keep the system clipboard untouched.
+        await page.evaluate(() => {
+            Object.defineProperty(navigator, 'clipboard', {
+                value: {
+                    writeText: async (text) => {
+                        window.copiedHex = text;
+                    },
+                },
+            });
+        });
+        const buffer = Buffer.from('590101' + 'aa'.repeat(257), 'hex');
+        const chooser = page.waitForEvent('filechooser');
+        await page.locator('#openFile').click();
+        await (await chooser).setFiles({ name: 'blob.cbor', mimeType: 'application/cbor', buffer });
+        await page.locator('#nextBytes').click();
+        const copy = page.locator('[data-copy="hex"]');
+        await copy.click();
+        await expect(copy).toContainText('Copied');
+        expect(await page.evaluate(() => window.copiedHex)).toBe(bytesToHex(buffer));
+        await expect(copy).toHaveText('Copy');
+        await page.locator('#clearInput').click();
+        await expect(input(page)).toBeFocused();
+        await expect(input(page)).toHaveValue('');
+        await expect(results(page)).toBeHidden();
+        await expect(page.locator('#binaryFile')).toHaveValue('');
+    });
+
     test('jumps to the original failing byte across pages and clears stale results', async ({ page }) => {
         await input(page).fill('1817');
         await expect(status(page)).toContainText('ERR_CBOR_NON_PREFERRED');

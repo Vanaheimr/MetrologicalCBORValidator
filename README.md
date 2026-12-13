@@ -244,9 +244,36 @@ Chromium, Firefox and WebKit. Playwright also exercises the file and
 keyboard workflows and runs axe checks in the empty editor, certificate
 view and JSON encoder. Automated checks cover only part of accessibility.
 
-**CI** runs `npm run verify` on every push and pull request — Node 22, 24 and
-26 on Linux, Node 22 on Windows and macOS — and keeps the built files of each
-green run as a downloadable artifact.
+### Code coverage
+
+After installing Chromium, run `npm run coverage` to measure coverage and
+enforce the same minimums as CI. This command combines Istanbul counters
+from the Node tests, the Chromium page and each worker that returns a
+result. It builds a separate instrumented bundle and leaves `dist/` untouched.
+The report includes all executable TypeScript in `src/`, including modules
+never imported by a test. Type declarations, dependencies, tests and build
+scripts are outside the measurement.
+
+| Metric | Minimum |
+| --- | ---: |
+| Lines | 95% |
+| Statements | 92% |
+| Functions | 95% |
+| Branches | 85% |
+| Lines in each individual file | 80% |
+
+Open `coverage/index.html` to see uncovered code. The same run produces
+`coverage/lcov.info` and `coverage/coverage-summary.json`. A missing report
+or a result below any minimum fails the command.
+
+### Continuous integration
+
+**CI** runs `npm run verify` on pushes to `master` and `main` and on pull
+requests with Node 22, 24 and 26 on Linux and Node 22 on Windows and macOS.
+The Linux job with Node 22 then runs `npm run coverage`. It publishes the
+results in the job summary and keeps the `coverage` artifact for 14 days,
+even if a minimum is missed. The deployable files are available as a
+separate artifact after the checks pass.
 
 **Nightly** runs what nobody waits for: all three browser engines with every
 dependency resolved afresh without the lock file, the newest published

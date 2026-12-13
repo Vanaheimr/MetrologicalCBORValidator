@@ -7,7 +7,9 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = resolve(fileURLToPath(new URL('../dist', import.meta.url)));
+const root = process.env.VALIDATOR_COVERAGE_DIR
+    ? resolve(process.env.VALIDATOR_COVERAGE_DIR, 'site')
+    : fileURLToPath(new URL('../dist', import.meta.url));
 const port = Number(process.env.PORT ?? process.argv[2] ?? 8137);
 
 const contentTypes = {

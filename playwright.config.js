@@ -2,7 +2,8 @@
 
 const { defineConfig, devices } = require('@playwright/test');
 
-const PORT = Number(process.env.PORT ?? 4173);
+const coverage = Boolean(process.env.VALIDATOR_COVERAGE_DIR);
+const PORT = Number(process.env.PORT ?? (coverage ? 4174 : 4173));
 
 // Pull requests run Chromium; the nightly run sets BROWSERS=all and adds
 // Firefox and WebKit, which cost a browser download each.
@@ -37,7 +38,7 @@ module.exports = defineConfig({
     webServer: {
         command: `node scripts/serve.mjs ${PORT}`,
         url: `http://localhost:${PORT}/`,
-        reuseExistingServer: !process.env.CI,
+        reuseExistingServer: !coverage && !process.env.CI,
         timeout: 20_000,
     },
 });

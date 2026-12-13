@@ -3,7 +3,7 @@ import globals from 'globals';
 import { stripTypeScriptTypes } from 'node:module';
 
 export default [
-    { ignores: ['dist/**', 'test-results/**', 'playwright-report/**'] },
+    { ignores: ['dist/**', 'test-results/**', 'playwright-report/**', 'coverage/**'] },
     js.configs.recommended,
     { files: ['tests/**/*.spec.mjs'], languageOptions: { globals: globals.browser } },
     {
