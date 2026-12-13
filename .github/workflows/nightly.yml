@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: ['20', '22', '24', 'latest']
+        node: ['22', '24', '26', 'latest']
 
     steps:
       - uses: actions/checkout@v7
@@ -29,7 +29,7 @@ jobs:
         # Pull requests install from the lock file; this resolves every caret
         # range afresh, so a new release of webpack, Playwright or the noble
         # cryptography that breaks the build surfaces here first.
-        run: npm install
+        run: npm install --no-package-lock
 
       - name: Install Chromium, Firefox and WebKit
         run: npx playwright install --with-deps chromium firefox webkit
@@ -57,12 +57,9 @@ jobs:
       - run: npm ci
 
       - name: Install the newest published codec and COSE
-        # Under 0.x a caret range never admits the next minor, so `npm install`
-        # alone would not notice @vanaheimr/metrological-cbor 0.13 or
-        # @vanaheimr/cose 0.16 arriving. This installs whatever `latest` is
-        # and tells the morning after a release whether the validator still
-        # builds and passes against it — before anyone moves the ranges.
-        run: npm install --no-save @vanaheimr/metrological-cbor@latest @vanaheimr/cose@latest
+        # A 0.x caret range excludes the next minor. Update the ranges in
+        # this disposable checkout too, so npm ls accepts the new versions.
+        run: npm install @vanaheimr/metrological-cbor@latest @vanaheimr/cose@latest
 
       - name: Report the versions under test
         run: |

@@ -6,7 +6,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const dist     = fileURLToPath(new URL('../dist', import.meta.url));
+const dist = fileURLToPath(new URL('../dist', import.meta.url));
 const expected = ['index.html', 'styles.css', 'validator.js'];
 const failures = [];
 
@@ -20,14 +20,11 @@ for (const name of expected)
 
 const html = await readFile(join(dist, 'index.html'), 'utf8').catch(() => '');
 
-if (!/<link[^>]+href="styles\.css"/.test(html))
-    failures.push('index.html does not load styles.css');
-if (!/<script[^>]+src="validator\.js"/.test(html))
-    failures.push('index.html does not load validator.js');
+if (!/<link[^>]+href="styles\.css"/.test(html)) failures.push('index.html does not load styles.css');
+if (!/<script[^>]+src="validator\.js"/.test(html)) failures.push('index.html does not load validator.js');
 
 for (const [, attribute, url] of html.matchAll(/<(?:script|link)\b[^>]*\b(src|href)="([^"]+)"/g))
-    if (/^(https?:)?\/\//i.test(url))
-        failures.push(`index.html loads ${attribute}="${url}" from another host`);
+    if (/^(https?:)?\/\//i.test(url)) failures.push(`index.html loads ${attribute}="${url}" from another host`);
 
 // The licence notices of the bundled packages travel only inside the bundle,
 // so a minifier setting that strips the banner would quietly break the

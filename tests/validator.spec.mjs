@@ -7,21 +7,23 @@
 // when it merely disagrees with itself.
 
 import { test as base, expect } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 import { createRequire } from 'node:module';
 import { generateKeyPairSync } from 'node:crypto';
+import { rootCertificates } from 'node:tls';
 import { bytesToHex, hexToBytes, jsonTextToMcbor } from '@vanaheimr/metrological-cbor';
-import { CoseSign1, CoseKey, CoseCurves, CoseAlgorithms } from '@vanaheimr/cose';
+import { CoseSign, CoseSign1, CoseKey, CoseCurves, CoseAlgorithms } from '@vanaheimr/cose';
 
 const require = createRequire(import.meta.url);
 
 const README = {
-    fiveMilliampere:  'D9ACDC83C4822018320422',                   // 5.0 mA
-    certificate:      'D9ACDC84C482211959D80500A201C482210C0202', // (230.00 ±0.12) V, k=2
-    kilowattHour:     'D9ACDC83C48221186E0203',                   // 1.10 kWh
+    fiveMilliampere: 'D9ACDC83C4822018320422', // 5.0 mA
+    certificate: 'D9ACDC84C482211959D80500A201C482210C0202', // (230.00 ±0.12) V, k=2
+    kilowattHour: 'D9ACDC83C48221186E0203', // 1.10 kWh
 };
 
-const status  = (page) => page.locator('#status');
-const input   = (page) => page.locator('#input');
+const status = (page) => page.locator('#status');
+const input = (page) => page.locator('#input');
 const results = (page) => page.locator('#results');
 
 /** The JSON panel's text, parsed. */
@@ -32,12 +34,11 @@ const shownHex = async (page) => (await page.locator('#hexOut').textContent()).r
 
 const readingTexts = (page) => page.locator('.reading-chip code');
 
-const verifyKey  = (page) => page.locator('#verifyKey');
+const verifyKey = (page) => page.locator('#verifyKey');
 const signatures = (page) => page.locator('#sigList .sig');
 
 /** Flips the last hexadecimal digit of a message, which lies in its signature. */
 const flipLastDigit = (hex) => hex.slice(0, -1) + (hex.endsWith('0') ? '1' : '0');
-
 
 // Every test fails on an uncaught exception or a console error, whatever it
 // was looking at: a page that renders correctly while throwing in the
@@ -46,9 +47,8 @@ const test = base.extend({
     page: async ({ page }, use) => {
         const problems = [];
         page.on('pageerror', (error) => problems.push(`pageerror: ${error.message}`));
-        page.on('console',   (message) => {
-            if (message.type() === 'error')
-                problems.push(`console.error: ${message.text()}`);
+        page.on('console', (message) => {
+            if (message.type() === 'error') problems.push(`console.error: ${message.text()}`);
         });
         await page.goto('/');
         await use(page);
@@ -56,9 +56,7 @@ const test = base.extend({
     },
 });
 
-
 test.describe('page', () => {
-
     test('loads and waits for input', async ({ page }) => {
         await expect(page).toHaveTitle('Metrological CBOR Validator');
         await expect(status(page)).toContainText('Waiting for input');
@@ -67,7 +65,7 @@ test.describe('page', () => {
 
     test('names the library versions it was built with', async ({ page }) => {
         const mcbor = require('@vanaheimr/metrological-cbor/package.json').version;
-        const cose  = require('@vanaheimr/cose/package.json').version;
+        const cose = require('@vanaheimr/cose/package.json').version;
         await expect(page.locator('#mcborVersion')).toHaveText(`v${mcbor}`);
         await expect(page.locator('#coseVersion')).toHaveText(`v${cose}`);
     });
@@ -79,12 +77,9 @@ test.describe('page', () => {
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
         expect(overflow).toBeLessThanOrEqual(0);
     });
-
 });
 
-
 test.describe('CBOR → JSON', () => {
-
     test('decodes 5.0 mA from the README', async ({ page }) => {
         await input(page).fill('D9ACDC 83 C482201832 04 22');
         await expect(status(page)).toHaveClass(/\bok\b/);
@@ -123,12 +118,12 @@ test.describe('CBOR → JSON', () => {
         await expect(page.locator('#jsonOut')).toHaveText('{\n  "n": 18446744073709551615\n}');
 
         // A decimal fraction is a number in that text, not a tagged array.
-        await input(page).fill('A16178C482200A');   // {"x": 4([-1, 10])}
+        await input(page).fill('A16178C482200A'); // {"x": 4([-1, 10])}
         await expect(page.locator('#jsonOut')).toHaveText('{\n  "x": 1.0\n}');
     });
 
     test('says so when a document has no JSON text, and shows it all the same', async ({ page }) => {
-        await input(page).fill('A10102');            // {1: 2} — an integer key
+        await input(page).fill('A10102'); // {1: 2} — an integer key
         await expect(status(page)).toHaveClass(/\bok\b/);
         await expect(page.locator('#jsonMeta')).toHaveText('extended rendering');
         await expect(page.locator('#jsonNote')).toBeVisible();
@@ -137,6 +132,18 @@ test.describe('CBOR → JSON', () => {
 
         await input(page).fill(README.certificate);
         await expect(page.locator('#jsonNote')).toBeHidden();
+    });
+
+    test('preserves unknown tags up to uint64 and keeps safe tag numbers numeric', async ({ page }) => {
+        await input(page).fill('83 DB001FFFFFFFFFFFFF00 DB002000000000000100 DBFFFFFFFFFFFFFFFF00');
+        await expect(page.locator('#jsonMeta')).toHaveText('extended rendering');
+        expect(await shownJson(page)).toEqual([
+            { 'cbor:tag': Number.MAX_SAFE_INTEGER, 'cbor:content': 0 },
+            { 'cbor:tag': '9007199254740993', 'cbor:content': 0 },
+            { 'cbor:tag': '18446744073709551615', 'cbor:content': 0 },
+        ]);
+        await expect(page.locator('#tree')).toContainText('tag 9007199254740993');
+        await expect(page.locator('#diagOut')).toContainText('18446744073709551615(0)');
     });
 
     test('accepts the usual spellings of hexadecimal, and Base64', async ({ page }) => {
@@ -155,7 +162,7 @@ test.describe('CBOR → JSON', () => {
     });
 
     test('warns about, but still shows, CBOR that is not deterministically encoded', async ({ page }) => {
-        await input(page).fill('A2616201616101');   // {"b": 1, "a": 1} — keys out of order
+        await input(page).fill('A2616201616101'); // {"b": 1, "a": 1} — keys out of order
         await expect(status(page)).toHaveClass(/\bwarn\b/);
         await expect(status(page)).toContainText('ERR_CBOR_UNSORTED_KEYS');
         await expect(results(page)).toBeVisible();
@@ -164,9 +171,9 @@ test.describe('CBOR → JSON', () => {
 
     test('rejects malformed input', async ({ page }) => {
         const cases = [
-            ['0000',         'ERR_CBOR_TRAILING_DATA'],
+            ['0000', 'ERR_CBOR_TRAILING_DATA'],
             ['D9ACDC83C482', 'ERR_CBOR_UNEXPECTED_END'],
-            ['D9ACD',        'odd number of digits'],
+            ['D9ACD', 'odd number of digits'],
             ['hello world!', 'neither hexadecimal nor Base64'],
         ];
         for (const [text, message] of cases) {
@@ -179,8 +186,8 @@ test.describe('CBOR → JSON', () => {
 
     test('fails well-formed CBOR whose tag 44252 is not a metrological value', async ({ page }) => {
         const cases = [
-            ['D9ACDC82F93E0005', 'ERR_VALUE_FLOAT'],       // 44252([1.5, 5]) — a float reading
-            ['D9ACDC820100',     'ERR_UNIT_ID_RESERVED'],  // 44252([1, 0])   — unit 0 is reserved
+            ['D9ACDC82F93E0005', 'ERR_VALUE_FLOAT'], // 44252([1.5, 5]) — a float reading
+            ['D9ACDC820100', 'ERR_UNIT_ID_RESERVED'], // 44252([1, 0])   — unit 0 is reserved
         ];
         for (const [hex, code] of cases) {
             await input(page).fill(hex);
@@ -198,16 +205,20 @@ test.describe('CBOR → JSON', () => {
         await expect(page.locator('#tree')).toContainText('ESP256 · kid "meter-0042"');
         await expect(page.locator('#tree')).not.toContainText('deprecated');
         await expect(page.locator('.reading-path')).toHaveText([
-            '$ » payload.energy', '$ » payload.current', '$ » payload.voltage', '$ » payload.temperature',
+            '$ » payload.energy',
+            '$ » payload.current',
+            '$ » payload.voltage',
+            '$ » payload.temperature',
         ]);
 
         // The example on the page is signed in the browser. Verify it here,
         // in Node, with the published test key it was made from.
         const message = CoseSign1.parse(hexToBytes(await input(page).inputValue()));
-        const key     = CoseKey.fromPrivateScalar(
+        const key = CoseKey.fromPrivateScalar(
             CoseCurves.P256,
             hexToBytes('6C1382765AEC5358F117733D281C1C7BDC39884D04A45A1E6C67C858BC206C19'),
-            { algorithm: CoseAlgorithms.ESP256 });
+            { algorithm: CoseAlgorithms.ESP256 }
+        );
         expect(message.verify(key.publicKey()).verified).toBe(true);
 
         // The example's key field holds exactly that public key, so the page
@@ -233,18 +244,21 @@ test.describe('CBOR → JSON', () => {
         await expect(signatures(page)).toContainText('Not checked: no key');
     });
 
-    test('checks a countersignature on its own, with the countersigner\'s key', async ({ page }) => {
+    test("checks a countersignature on its own, with the countersigner's key", async ({ page }) => {
         await page.getByRole('button', { name: 'COSE with countersignature' }).click();
         await expect(signatures(page)).toHaveCount(2);
         await expect(signatures(page).nth(1)).toContainText('Countersignature · ESP256 · kid "operator-backend"');
         await expect(signatures(page).nth(1)).toContainText('$[1][11]');
         await expect(signatures(page)).toHaveClass([/\bsig-verified\b/, /\bsig-verified\b/]);
-        await expect(page.locator('#keyStatus')).toContainText('COSE_Key "meter-0042" on P-256, and the COSE_Key "operator-backend" on P-256');
+        await expect(page.locator('#keyStatus')).toContainText(
+            'COSE_Key "meter-0042" on P-256, and the COSE_Key "operator-backend" on P-256'
+        );
         await expect(status(page)).toContainText('2 signatures verified');
 
         // Checked in Node as well, with the key the page was given for it,
         // so that the page cannot be agreeing only with itself.
-        const [meterKey, backendKey] = (await verifyKey(page).inputValue()).split('\n')
+        const [meterKey, backendKey] = (await verifyKey(page).inputValue())
+            .split('\n')
             .map((line) => CoseKey.parse(hexToBytes(line)));
         const message = CoseSign1.parse(hexToBytes(await input(page).inputValue()));
         expect(message.countersignatures).toHaveLength(1);
@@ -255,15 +269,20 @@ test.describe('CBOR → JSON', () => {
         // unchecked — not failed — and the meter's signature still verifies.
         await verifyKey(page).fill(bytesToHex(meterKey.toBytes()));
         await expect(signatures(page)).toHaveClass([/\bsig-verified\b/, /\bsig-pending\b/]);
-        await expect(signatures(page).nth(1)).toContainText('none of the keys you supplied has its key identifier, "operator-backend"');
+        await expect(signatures(page).nth(1)).toContainText(
+            'none of the keys you supplied has its key identifier, "operator-backend"'
+        );
         await expect(status(page)).toHaveClass(/\bok\b/);
 
         // A key that claims the countersigner's identifier and is not its key.
         const impostor = CoseKey.fromPrivateScalar(
             CoseCurves.P256,
             hexToBytes('6C1382765AEC5358F117733D281C1C7BDC39884D04A45A1E6C67C858BC206C19'),
-            { algorithm: CoseAlgorithms.ESP256, keyIdentifier: new TextEncoder().encode('operator-backend') });
-        await verifyKey(page).fill(`${bytesToHex(meterKey.toBytes())}\n\n${bytesToHex(impostor.publicKey().toBytes())}`);
+            { algorithm: CoseAlgorithms.ESP256, keyIdentifier: new TextEncoder().encode('operator-backend') }
+        );
+        await verifyKey(page).fill(
+            `${bytesToHex(meterKey.toBytes())}\n\n${bytesToHex(impostor.publicKey().toBytes())}`
+        );
         await expect(signatures(page)).toHaveClass([/\bsig-verified\b/, /\bsig-failed\b/]);
         await expect(status(page)).toContainText('a signature does not verify');
 
@@ -278,10 +297,12 @@ test.describe('CBOR → JSON', () => {
         // countersign/signed1-01 of https://github.com/cose-wg/Examples: a
         // COSE_Sign1 signed with EdDSA on Ed25519 and countersigned at label
         // 7 with the same key, whose public half the working group publishes.
-        const signed = 'D28445A201270300A2078343A10127A10442313158406DAED158AFE4032E8DD477D3D2B7F667E7957AA8302BB5E568B4DCBCCE3CF0ED5A90F831351C85D6155A42A17CA1F25F501CC13F67108AE53BDA92DB88272E000442313154546869732069732074686520636F6E74656E742E58407142FD2FF96D56DB85BEE905A76BA1D0B7321A95C8C4D3607C5781932B7AFB8711497DFA751BF40B58B3BCC32300B1487F3DB34085EEF013BF08F4A44D6FEF0D';
-        const key    = CoseKey.fromOkpPublicKey(
+        const signed =
+            'D28445A201270300A2078343A10127A10442313158406DAED158AFE4032E8DD477D3D2B7F667E7957AA8302BB5E568B4DCBCCE3CF0ED5A90F831351C85D6155A42A17CA1F25F501CC13F67108AE53BDA92DB88272E000442313154546869732069732074686520636F6E74656E742E58407142FD2FF96D56DB85BEE905A76BA1D0B7321A95C8C4D3607C5781932B7AFB8711497DFA751BF40B58B3BCC32300B1487F3DB34085EEF013BF08F4A44D6FEF0D';
+        const key = CoseKey.fromOkpPublicKey(
             CoseCurves.Ed25519,
-            hexToBytes('D75A980182B10AB7D54BFED3C964073A0EE172F3DAA62325AF021A68F707511A'));
+            hexToBytes('D75A980182B10AB7D54BFED3C964073A0EE172F3DAA62325AF021A68F707511A')
+        );
 
         await input(page).fill(signed);
         await verifyKey(page).fill(bytesToHex(key.toBytes()));
@@ -303,16 +324,53 @@ test.describe('CBOR → JSON', () => {
         await expect(signatures(page)).toHaveClass([/\bsig-failed\b/, /\bsig-verified\b/]);
     });
 
+    // Exercise both key formats in the production bundle. The fixed seeds
+    // are for these test messages only.
+    for (const [name, makeKey] of [
+        [
+            'Ed25519',
+            () =>
+                CoseKey.fromOkpPrivateKey(CoseCurves.Ed25519, new Uint8Array(32), {
+                    algorithm: CoseAlgorithms.Ed25519,
+                }),
+        ],
+        ['ML-DSA-44-Ed25519', () => CoseKey.fromAkpSeed(CoseAlgorithms.MLDSA44_Ed25519, new Uint8Array(64))],
+    ]) {
+        test(`verifies ${name} signatures and rejects a changed signature`, async ({ page }) => {
+            const key = makeKey();
+            const signed = bytesToHex(CoseSign1.sign(hexToBytes(README.certificate), key).toBytes());
+
+            await input(page).fill(signed);
+            await verifyKey(page).fill(bytesToHex(key.publicKey().toBytes()));
+            await expect(signatures(page)).toContainText(`COSE_Sign1 · ${name}`);
+            await expect(signatures(page)).toHaveClass(/\bsig-verified\b/);
+            await expect(status(page)).toContainText('1 signature verified');
+
+            await input(page).fill(flipLastDigit(signed));
+            await expect(signatures(page)).toHaveClass(/\bsig-failed\b/);
+            await expect(status(page)).toContainText('a signature does not verify');
+        });
+    }
+
     test('checks an RSA signature against an RSA COSE_Key', async ({ page }) => {
         // A fresh key from Node's own RSA, so the page is held to a key that
         // neither it nor the library made.
         const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-        const jwk  = privateKey.export({ format: 'jwk' });
+        const jwk = privateKey.export({ format: 'jwk' });
         const part = (name) => new Uint8Array(Buffer.from(jwk[name], 'base64url'));
-        const key  = CoseKey.fromRsaPrivateKey(
-            { n: part('n'), e: part('e'), d: part('d'), p: part('p'), q: part('q'),
-              dP: part('dp'), dQ: part('dq'), qInv: part('qi') },
-            { algorithm: CoseAlgorithms.PS256 });
+        const key = CoseKey.fromRsaPrivateKey(
+            {
+                n: part('n'),
+                e: part('e'),
+                d: part('d'),
+                p: part('p'),
+                q: part('q'),
+                dP: part('dp'),
+                dQ: part('dq'),
+                qInv: part('qi'),
+            },
+            { algorithm: CoseAlgorithms.PS256 }
+        );
         const signed = bytesToHex(CoseSign1.sign(hexToBytes(README.certificate), key).toBytes());
 
         await input(page).fill(signed);
@@ -329,29 +387,59 @@ test.describe('CBOR → JSON', () => {
     test('checks a COSE_Sign1 against the certificate it carries, and against a trusted one', async ({ page }) => {
         await page.getByRole('button', { name: 'COSE with certificate' }).click();
         await expect(verifyKey(page)).toHaveValue('');
-        await expect(status(page)).toHaveClass(/\bok\b/);
-        await expect(signatures(page)).toHaveClass(/\bsig-verified\b/);
+        await expect(status(page)).toHaveClass(/\bwarn\b/);
+        await expect(status(page)).toContainText('trust not established');
+        await expect(status(page)).not.toContainText('signature verified');
+        await expect(page.locator('#sigMeta')).not.toContainText('verified');
+        await expect(signatures(page)).toHaveClass(/\bsig-untrusted\b/);
         await expect(page.locator('#tree')).toContainText('ESP256');
         await expect(page.locator('#tree')).not.toContainText('deprecated');
-        await expect(signatures(page)).toContainText('Matches the certificate it carries (x5chain): O=Example Meter Vendor,CN=meter-0042');
-        await expect(signatures(page)).toContainText('not checked');
+        await expect(signatures(page)).toContainText('Signature valid for the embedded certificate');
+        await expect(signatures(page)).toContainText('Certificate chain not checked');
+        await expect(signatures(page)).toContainText('Trust not established');
 
         // The certificate, read from the message in Node and handed back as
         // PEM, is the trust anchor the chain is then walked to.
-        const message     = CoseSign1.parse(hexToBytes(await input(page).inputValue()));
+        const message = CoseSign1.parse(hexToBytes(await input(page).inputValue()));
         const certificate = message.certificateChain.endEntity.encoded;
-        const pem         = '-----BEGIN CERTIFICATE-----\n'
-                          + Buffer.from(certificate).toString('base64').match(/.{1,64}/g).join('\n')
-                          + '\n-----END CERTIFICATE-----\n';
+        const pem =
+            '-----BEGIN CERTIFICATE-----\n' +
+            Buffer.from(certificate)
+                .toString('base64')
+                .match(/.{1,64}/g)
+                .join('\n') +
+            '\n-----END CERTIFICATE-----\n';
         await verifyKey(page).fill(pem);
-        await expect(page.locator('#keyStatus')).toContainText('Using the certificate O=Example Meter Vendor,CN=meter-0042');
-        await expect(signatures(page)).toContainText('its certificate chain leads to the certificate you supplied');
+        await expect(page.locator('#keyStatus')).toContainText(
+            'Using the certificate O=Example Meter Vendor,CN=meter-0042'
+        );
+        await expect(signatures(page)).toContainText('Certificate chain valid against the supplied certificate');
+        await expect(signatures(page)).toContainText('Message trusted via the supplied certificate');
+        await expect(status(page)).toHaveClass(/\bok\b/);
+        await expect(status(page)).toContainText('1 signature verified · 1 trusted via supplied certificate');
+        await expect(signatures(page)).toHaveClass(/\bsig-verified\b/);
 
-        // A message that was altered on the way fails against its own certificate.
-        await verifyKey(page).fill('');
+        // Even a valid chain cannot vouch for a changed message.
         await input(page).fill(flipLastDigit(await input(page).inputValue()));
         await expect(status(page)).toHaveClass(/\berror\b/);
-        await expect(signatures(page)).toContainText('Does not verify with the key of the certificate it carries');
+        await expect(signatures(page)).toContainText('Signature invalid for the embedded certificate');
+        await expect(signatures(page)).toContainText('Certificate chain valid');
+        await expect(signatures(page)).toContainText('Message not trusted');
+        await expect(page.locator('#sigMeta')).not.toContainText('verified');
+        await verifyKey(page).fill('');
+        await expect(signatures(page)).toContainText('Certificate chain not checked');
+        await expect(status(page)).toHaveClass(/\berror\b/);
+    });
+
+    test('reports an unrelated trust anchor separately from a valid signature', async ({ page }) => {
+        await page.getByRole('button', { name: 'COSE with certificate' }).click();
+        await verifyKey(page).fill(rootCertificates[0]);
+        await expect(signatures(page)).toContainText('Signature valid for the embedded certificate');
+        await expect(signatures(page)).toContainText('Certificate chain validation failed');
+        await expect(signatures(page)).toContainText('Message not trusted');
+        await expect(status(page)).toContainText('certificate trust failed');
+        await expect(status(page)).not.toContainText('signature does not verify');
+        await expect(page.locator('#sigMeta')).not.toContainText('verified');
     });
 
     test('says which text in the key field is not a key', async ({ page }) => {
@@ -360,12 +448,130 @@ test.describe('CBOR → JSON', () => {
         await expect(page.locator('#keyStatus')).toContainText('Neither a COSE_Key nor an X.509 certificate');
         await expect(signatures(page)).toHaveClass(/\bsig-pending\b/);
     });
-
 });
 
+test.describe('processing limits', () => {
+    test('counts UTF-8 bytes, accepts the exact limit and recovers after a change', async ({ page }) => {
+        await page.locator('#modeEncode').click();
+        await page.locator('.limits summary').click();
+        await page.locator('#maxKiB').fill('1');
+        await input(page).fill(JSON.stringify('ä'.repeat(511)));
+        await expect(status(page)).toHaveClass(/\bok\b/);
+        await input(page).fill(JSON.stringify('ä'.repeat(512)));
+        await expect(status(page)).toContainText('Input text exceeds 1 KiB');
+        await expect(results(page)).toBeHidden();
+        await page.locator('#maxKiB').fill('2');
+        await expect(status(page)).toHaveClass(/\bok\b/);
+        await page.locator('#maxKiB').fill('1025');
+        await expect(status(page)).toHaveClass(/\berror\b/);
+        await expect(results(page)).toBeHidden();
+    });
+
+    test('enforces depth for strict, lenient, embedded and JSON documents', async ({ page }) => {
+        await page.locator('.limits summary').click();
+        await page.locator('#maxDepth').fill('2');
+        await input(page).fill('818100');
+        await expect(status(page)).toHaveClass(/\bok\b/);
+        for (const hex of ['81818100', '9F818100FF', 'D818428100']) {
+            await input(page).fill(hex);
+            await expect(status(page)).toContainText('Nesting deeper than 2 levels');
+            await expect(results(page)).toBeHidden();
+        }
+        await page.locator('#modeEncode').click();
+        await input(page).fill(JSON.stringify([['[[[ " ]]]']]));
+        await expect(status(page)).toHaveClass(/\bok\b/);
+        await input(page).fill('[[[0]]]');
+        await expect(status(page)).toContainText('Nesting deeper than 2 levels');
+        await expect(results(page)).toBeHidden();
+    });
+
+    test('rejects excessive work on either path before displaying partial results', async ({ page }) => {
+        await input(page).fill('00'.repeat(262145));
+        await expect(status(page)).toContainText('Input text exceeds 512 KiB');
+        await input(page).fill('992710' + '00'.repeat(10000));
+        await expect(status(page)).toContainText('Processing limit exceeded');
+        await expect(status(page)).toContainText('ERR_CBOR_LIMIT_EXCEEDED');
+        // 33 tiny decimal fractions, each expanding to over 65,000 digits.
+        await input(page).fill('9821' + 'C4821A0001000001'.repeat(33));
+        await expect(status(page)).toContainText('Decimal expansion');
+        await page.locator('#modeEncode').click();
+        await input(page).fill(JSON.stringify(Array(10000).fill(0)));
+        await expect(status(page)).toContainText('More than 10,000 data items');
+        await expect(results(page)).toBeHidden();
+    });
+
+    test('loads a large document, truncates only the tree and accepts the next input', async ({ page }) => {
+        await input(page).fill('991388' + '00'.repeat(5000));
+        await expect(page.locator('.tree-truncated')).toContainText('4000');
+        expect(await shownJson(page)).toHaveLength(5000);
+        await input(page).fill('01');
+        await expect(page.locator('#jsonOut')).toHaveText('1');
+        await expect(page.locator('.tree-truncated')).toHaveCount(0);
+    });
+
+    test('reveals a byte in a collapsed list without expanding unrelated lists', async ({ page }) => {
+        await input(page).fill('82' + ('983C' + '00'.repeat(60)).repeat(2));
+        await expect(page.locator('#tree summary')).toHaveCount(3);
+        await page.locator('#hexOut [data-byte="65"]').click();
+        await expect(page.locator('#tree .leaf.selected > .offset')).toHaveText('@65');
+        await expect(page.locator('#tree .leaf')).toHaveCount(60);
+        await page.locator('#tree summary[data-start="1"]').click();
+        await expect(page.locator('#tree .leaf')).toHaveCount(120);
+    });
+
+    test('cancels a running worker and discards results from an obsolete input', async ({ page }) => {
+        // Cancel synchronously after dispatch, before even a fast worker can reply.
+        await page.evaluate(() => {
+            const field = document.getElementById('input');
+            field.value = '991388' + '00'.repeat(5000);
+            field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true }));
+            document.getElementById('cancelRun').click();
+        });
+        await expect(status(page)).toContainText('Validation cancelled');
+        await expect(results(page)).toBeHidden();
+        await input(page).press('Control+Enter');
+        await input(page).fill('02');
+        await expect(page.locator('#jsonOut')).toHaveText('2');
+        await expect(page.locator('#cancelRun')).toBeHidden();
+    });
+
+    test('terminates an unresponsive worker after ten seconds and can retry', async ({ page }) => {
+        await page.clock.install();
+        await page.clock.pauseAt(new Date(Date.now() + 60_000));
+        // Hold one request in the page so the real worker cannot reply.
+        await page.evaluate(() => {
+            const post = Worker.prototype.postMessage;
+            Worker.prototype.postMessage = function () {
+                Worker.prototype.postMessage = post;
+            };
+        });
+        await input(page).fill('01');
+        await input(page).press('Control+Enter');
+        await page.clock.fastForward(9999);
+        await expect(status(page)).toContainText('Processing …');
+        await page.clock.fastForward(1);
+        await expect(status(page)).toContainText('longer than 10 seconds');
+        await expect(results(page)).toBeHidden();
+        await page.clock.resume();
+        await input(page).press('Control+Enter');
+        await expect(page.locator('#jsonOut')).toHaveText('1');
+    });
+
+    test('keeps oversized verification keys editable without stale results', async ({ page }) => {
+        await page.getByRole('button', { name: 'COSE-signed record' }).click();
+        await expect(signatures(page)).toHaveClass(/\bsig-verified\b/);
+        const key = await verifyKey(page).inputValue();
+        await verifyKey(page).fill('0'.repeat(65537));
+        await expect(status(page)).toContainText('Verification keys exceed 64 KiB');
+        await expect(signatures(page)).toHaveCount(0);
+        await expect(page.locator('#tree')).toBeHidden();
+        await verifyKey(page).fill(key);
+        await expect(signatures(page)).toHaveClass(/\bsig-verified\b/);
+        await expect(page.locator('#tree')).toBeVisible();
+    });
+});
 
 test.describe('JSON → CBOR', () => {
-
     test.beforeEach(async ({ page }) => {
         await page.locator('#modeEncode').click();
     });
@@ -402,7 +608,8 @@ test.describe('JSON → CBOR', () => {
         await expect(status(page)).toHaveClass(/\bok\b/);
         await expect.poll(() => shownHex(page)).toBe(bytesToHex(jsonTextToMcbor(text)));
         await expect(page.locator('#diagOut')).toHaveText(
-            '{"n": 9007199254740993, "big": 18446744073709551615, "price": 4([-2, 30])}');
+            '{"n": 9007199254740993, "big": 18446744073709551615, "price": 4([-2, 30])}'
+        );
 
         await input(page).fill('{ "a": 1, "a": 2 }');
         await expect(status(page)).toHaveClass(/\berror\b/);
@@ -411,15 +618,15 @@ test.describe('JSON → CBOR', () => {
 
     test('round-trips a document through CBOR and back', async ({ page }) => {
         const document = {
-            meter:       '1ISA0000000042',
-            time:        '2026-08-15T08:14:00Z',
-            energy:      '(1234.567 ±12.3) kWh, k=2, p=0.95, dist=normal',
-            voltage:     '230.0 V',
-            current:     '16 A',
+            meter: '1ISA0000000042',
+            time: '2026-08-15T08:14:00Z',
+            energy: '(1234.567 ±12.3) kWh, k=2, p=0.95, dist=normal',
+            voltage: '230.0 V',
+            current: '16 A',
             temperature: '21.5 °C',
-            plugged:     true,
-            phases:      [1, 2, 3],
-            tariff:      null,
+            plugged: true,
+            phases: [1, 2, 3],
+            tariff: null,
         };
         await input(page).fill(JSON.stringify(document));
         await expect(status(page)).toContainText('4 readings converted');
@@ -430,5 +637,181 @@ test.describe('JSON → CBOR', () => {
         await expect(status(page)).toHaveClass(/\bok\b/);
         expect(await shownJson(page)).toEqual(document);
     });
-
 });
+
+test.describe('accessibility', () => {
+    test('supports tabs and keyboard navigation between the tree and bytes', async ({ page }) => {
+        await page.locator('#modeDecode').press('ArrowRight');
+        await expect(page.locator('#modeEncode')).toBeFocused();
+        await expect(page.locator('#modeEncode')).toHaveAttribute('aria-selected', 'true');
+        await page.locator('#modeEncode').press('Home');
+        await expect(page.locator('#modeDecode')).toBeFocused();
+        await input(page).fill('820102');
+        const root = page.locator('#tree > details > summary');
+        await root.press('ArrowLeft');
+        await expect(page.locator('#tree > details')).not.toHaveAttribute('open', '');
+        await root.press('ArrowRight');
+        await root.press('ArrowDown');
+        await expect(page.locator('#tree .leaf').first()).toBeFocused();
+        await expect(page.locator('#hexOut .selected')).toHaveText('01');
+        await page.locator('#hexOut [data-byte="1"]').press('ArrowRight');
+        await expect(page.locator('#hexOut [data-byte="2"]')).toBeFocused();
+        await expect(page.locator('#tree .selected')).toContainText('int2');
+    });
+
+    test('passes automated WCAG A and AA checks in the editor and results', async ({ page }) => {
+        const audit = async () => {
+            const result = await new AxeBuilder({ page })
+                .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+                .analyze();
+            expect(
+                result.violations.map((v) => [v.id, v.nodes.slice(0, 4).map((n) => [n.target, n.failureSummary])])
+            ).toEqual([]);
+        };
+        await audit();
+        await page.getByRole('button', { name: 'COSE with certificate' }).click();
+        await expect(page.locator('.sig-untrusted')).toBeVisible();
+        await audit();
+        await page.locator('#modeEncode').click();
+        await input(page).fill('{"value":"5.0 mA"}');
+        await expect(status(page)).toHaveClass(/\bok\b/);
+        await audit();
+    });
+});
+
+async function download(page, id) {
+    const waiting = page.waitForEvent('download');
+    await page.locator('#' + id).click();
+    const file = await waiting;
+    const stream = await file.createReadStream();
+    const chunks = [];
+    for await (const chunk of stream) chunks.push(chunk);
+    return { name: file.suggestedFilename(), data: Buffer.concat(chunks) };
+}
+
+test.describe('binary files, byte inspector and reports', () => {
+    test('drops original bytes, compares them and downloads both encodings', async ({ page }) => {
+        await page.locator('#modeEncode').click();
+        await page.evaluate(() => {
+            const dataTransfer = new DataTransfer();
+            dataTransfer.items.add(new File([new Uint8Array([0x82, 0x18, 1, 2])], 'example.cbor'));
+            document
+                .querySelector('#input')
+                .dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
+        });
+        await expect(input(page)).toHaveValue('82180102');
+        await expect(page.locator('#compareStatus')).toContainText('First difference at byte 1');
+        await expect(page.locator('#canonicalHex')).toHaveText('820102');
+        const original = await download(page, 'downloadCbor');
+        expect(original.name).toMatch(/\.cbor$/);
+        expect(original.data.toString('hex')).toBe('82180102');
+        expect((await download(page, 'saveCanonical')).data.toString('hex')).toBe('820102');
+        const report = JSON.parse((await download(page, 'exportReport')).data);
+        expect(report.document).toMatchObject({
+            bytes: 4,
+            strict: false,
+            deterministic: false,
+            firstDifference: 1,
+            deterministicBytes: 3,
+        });
+        await page.locator('#firstDiff').click();
+        await expect(page.locator('#hexOut [data-byte="1"]')).toBeFocused();
+        await expect(page.locator('#tree .selected .offset')).toHaveText('@1–2');
+        await input(page).fill('01');
+        await expect(page.locator('#compareStatus')).toContainText('Identical');
+        await expect(page.locator('#saveCanonical')).toBeHidden();
+    });
+
+    test('imports CBOR, selects map keys and values in either direction and pages through bytes', async ({ page }) => {
+        await page
+            .locator('#binaryFile')
+            .setInputFiles({ name: 'map.cbor', mimeType: 'application/cbor', buffer: Buffer.from('a1616102', 'hex') });
+        await expect(page.locator('#dropHint')).toContainText('map.cbor');
+        await page.locator('#tree .key').click();
+        await expect(page.locator('#hexOut .selected')).toHaveText(['61', '61']);
+        await page.locator('#hexOut [data-byte="3"]').click();
+        await expect(page.locator('#tree .leaf.selected > .offset')).toHaveText('@3');
+        await input(page).fill('590101' + 'aa'.repeat(257));
+        await page.locator('#nextBytes').click();
+        await expect(page.locator('#bytePage')).toHaveText('Bytes 256–259');
+        await page.locator('#prevBytes').click();
+        await expect(page.locator('#bytePage')).toHaveText('Bytes 0–255');
+    });
+
+    test('selects only the data bytes of an embedded chunked item', async ({ page }) => {
+        await input(page).fill('D8185F4282014102FF');
+        await page.locator('#tree summary[data-start="4"]').click();
+        expect(
+            await page.locator('#hexOut .selected').evaluateAll((nodes) => nodes.map((node) => node.dataset.byte))
+        ).toEqual(['4', '5', '7']);
+        await page.locator('#hexOut [data-byte="7"]').click();
+        await expect(page.locator('#tree .leaf.selected')).toBeVisible();
+        await expect(page.locator('#tree .leaf.selected .offset')).toHaveText('@7');
+    });
+
+    test('downloads encoded JSON and exports failed validations without stale data', async ({ page }) => {
+        await page.locator('#modeEncode').click();
+        await input(page).fill('"5.0 mA"');
+        expect(bytesToHex((await download(page, 'downloadCbor')).data)).toBe(README.fiveMilliampere);
+        const success = JSON.parse((await download(page, 'exportReport')).data);
+        expect(success.document.readings[0].text).toBe('5.0 mA');
+        await input(page).fill('{');
+        await expect(status(page)).toContainText('Invalid JSON');
+        await expect(page.locator('#downloadCbor')).toBeHidden();
+        const error = JSON.parse((await download(page, 'exportReport')).data);
+        expect(error.verdict.kind).toBe('error');
+        expect(error.document).toBeNull();
+    });
+
+    test('checks binary file size before converting it to text', async ({ page }) => {
+        await page.locator('.limits summary').click();
+        await page.locator('#maxKiB').fill('1');
+        const file = { name: 'blob.cbor', mimeType: 'application/cbor', buffer: Buffer.alloc(1025) };
+        await page.locator('#binaryFile').setInputFiles(file);
+        await expect(status(page)).toContainText('File exceeds 1 KiB');
+        const buffer = Buffer.concat([Buffer.from('5903fd', 'hex'), Buffer.alloc(1021)]);
+        await page.locator('#binaryFile').setInputFiles({ ...file, buffer });
+        await expect(status(page)).toContainText('1024 bytes (file)');
+        expect((await download(page, 'downloadCbor')).data.equals(buffer)).toBe(true);
+    });
+});
+
+for (const [name, type] of [
+    ['COSE_Sign1', CoseSign1],
+    ['COSE_Sign', CoseSign],
+]) {
+    test(`checks detached ${name} with the exact bytes and clears stale payloads`, async ({ page }) => {
+        const key = CoseKey.fromOkpPrivateKey(CoseCurves.Ed25519, new Uint8Array(32), {
+            algorithm: CoseAlgorithms.Ed25519,
+        });
+        const payload = Buffer.from('1801', 'hex');
+        const message = type.sign(payload, key, { detachPayload: true, canonicalizePayload: false });
+        const hex = bytesToHex(message.toBytes());
+        const keyHex = bytesToHex(key.publicKey().toBytes());
+        await input(page).fill(hex);
+        await verifyKey(page).fill(keyHex);
+        await expect(signatures(page)).toContainText('payload is detached');
+        const upload = (buffer) =>
+            page
+                .locator('#payloadFile')
+                .setInputFiles({ name: 'payload.bin', mimeType: 'application/octet-stream', buffer });
+        await upload(payload);
+        await expect(signatures(page)).toHaveClass(/sig-verified/);
+        const report = (await download(page, 'exportReport')).data.toString();
+        expect(report).not.toContain(keyHex);
+        expect(report).not.toContain(hex);
+        expect(JSON.parse(report).document).toMatchObject({
+            detachedPayloadBytes: 2,
+            signatures: [{ detached: true, status: 'verified' }],
+        });
+        await upload(Buffer.from([1]));
+        await expect(signatures(page)).toHaveClass(/sig-failed/);
+        await page.locator('#removePayload').click();
+        await expect(signatures(page)).toHaveClass(/sig-pending/);
+        await upload(payload);
+        await expect(signatures(page)).toHaveClass(/sig-verified/);
+        await input(page).fill(flipLastDigit(hex));
+        await expect(signatures(page)).toHaveClass(/sig-pending/);
+        await expect(page.locator('#removePayload')).toBeHidden();
+    });
+}

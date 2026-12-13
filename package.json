@@ -4,7 +4,7 @@
   "description": "A static single-page validator for Metrological CBOR (CBOR tag 44252): decode CBOR to a parse tree and JSON, or build CBOR from JSON with reading-like strings converted to metrological values.",
   "private": true,
   "engines": {
-    "node": ">=20.9"
+    "node": ">=22.15.0"
   },
   "scripts": {
     "build": "webpack",
@@ -12,18 +12,29 @@
     "serve": "node scripts/serve.mjs",
     "check:dist": "node scripts/check-dist.mjs",
     "test": "playwright test",
-    "verify": "npm run build && npm run check:dist && npm test"
+    "lint": "eslint . --max-warnings 0",
+    "format": "prettier --write \"src/**/*.{js,mjs,css,html}\" scripts tests \"*.{js,mjs}\" package.json tsconfig.json .prettierrc.json",
+    "format:check": "prettier --check \"src/**/*.{js,mjs,css,html}\" scripts tests \"*.{js,mjs}\" package.json tsconfig.json .prettierrc.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test:unit": "node --test tests/core.test.mjs",
+    "verify": "npm run lint && npm run format:check && npm run typecheck && npm run test:unit && npm run build && npm run check:dist && npm test"
   },
   "author": "",
   "license": "Apache-2.0",
   "dependencies": {
-    "@vanaheimr/cose": "^0.15.1",
+    "@vanaheimr/cose": "^0.16.1",
     "@vanaheimr/metrological-cbor": "^0.12.0"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.2",
+    "@axe-core/playwright": "^4.14.1",
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.0",
     "copy-webpack-plugin": "^14.0.0",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.2",
     "terser-webpack-plugin": "^5.6.1",
+    "typescript": "^7.0.2",
     "webpack": "^5.113.0",
     "webpack-cli": "^7.3.3"
   }
