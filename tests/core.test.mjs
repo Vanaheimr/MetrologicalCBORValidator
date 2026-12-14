@@ -6,6 +6,8 @@ import { rangeLabel, locateBytes, containsByte } from '../src/offsets.ts';
 import { inspectDocument, decoderLimits, checkOutput, LimitError } from '../src/limits.ts';
 import { validationReport, isVerified } from '../src/report.ts';
 import { handleRequest } from '../src/worker.ts';
+import { preferredLanguage } from '../src/i18n.ts';
+import { explanation } from '../src/diagnostics-de.ts';
 import { publicKeys, signedRecord } from './fixtures/signed-record.mjs';
 
 const request = {
@@ -18,6 +20,16 @@ const request = {
     maxDepth: 32,
     maxKiB: 512,
 };
+
+test('language preferences honour saved choices, browser order and the English fallback', () => {
+    assert.equal(preferredLanguage('en', ['de-DE']), 'en');
+    assert.equal(preferredLanguage('de', ['en']), 'de');
+    assert.equal(preferredLanguage('unknown', ['fr-CA', 'DE-CH', 'en']), 'de');
+    assert.equal(preferredLanguage(null, ['en-GB', 'de']), 'en');
+    assert.equal(preferredLanguage(null, ['fr', 'den']), 'en');
+    assert.equal(preferredLanguage(null, []), 'en');
+    assert.equal(explanation('ERR_FUTURE', 'Original error'), 'Original error');
+});
 
 test('worker results keep byte locations and embedded values across structured cloning', () => {
     const binary = hexToBytes('D818428100');

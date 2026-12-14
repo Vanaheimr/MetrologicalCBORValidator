@@ -1,3 +1,4 @@
+import type { Message } from './i18n.ts';
 import type { CborValue } from '@vanaheimr/metrological-cbor';
 import type { ByteRange } from './offsets.ts';
 import type { compareEncoding } from './conversion.ts';
@@ -37,12 +38,12 @@ export interface Diagnostic {
 
 export interface Check {
     kind: Status;
-    text: string;
+    text: Message;
 }
 
 export interface Signature {
     path: string;
-    title: string;
+    title: Message;
     lines: Check[];
     trust?: 'trusted' | 'failed' | 'unchecked';
     trustFailure?: boolean;
@@ -57,13 +58,13 @@ export type Reading = {
 
 export interface Verdict {
     kind: Exclude<Status, 'idle'>;
-    message: string;
+    message: Message;
     details?: string[];
 }
 
 export interface VerificationInfo {
-    descriptions: string[];
-    error: string | null;
+    descriptions: Message[];
+    error: Message | null;
 }
 
 export type JsonDisplay =
@@ -90,6 +91,7 @@ export interface ValidationResult {
 
 export interface ValidationError {
     error: string;
+    errorDe: string;
     details?: string[];
     diagnostics: Diagnostic[];
     bytes?: Uint8Array;

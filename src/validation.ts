@@ -5,6 +5,8 @@ import {
     jsonTextToMcbor,
     McborError,
 } from '@vanaheimr/metrological-cbor';
+import { LocalizedError, msg, readingCount } from './i18n.ts';
+import { explanation } from './diagnostics-de.ts';
 import { checkJson, checkOutput, decoderLimits, inspectDocument, limit } from './limits.ts';
 import { parseBinaryInput, compareEncoding, validateFileSize, utf8 } from './conversion.ts';
 import { locateBytes } from './offsets.ts';
@@ -37,13 +39,22 @@ function decodingFailure(error: unknown, bytes: Uint8Array) {
     const diagnostic = decoderIssue(error, bytes);
     if (diagnostic.code === 'ERR_CBOR_LIMIT_EXCEEDED') {
         diagnostic.source = 'limit';
-        return failure(diagnostic, `Processing limit exceeded. ${diagnostic.message}`, bytes);
+        return failure(
+            diagnostic,
+            msg(`Processing limit exceeded. ${diagnostic.message}`, explanation(diagnostic.code, diagnostic.message)),
+            bytes
+        );
     }
+    let reason = explanation(diagnostic.code, diagnostic.message);
     if (diagnostic.code === 'ERR_CBOR_TRAILING_DATA' && diagnostic.byteOffset !== null) {
         const extra = bytes.length - diagnostic.byteOffset;
+        reason =
+            extra === 1
+                ? 'Nach dem dekodierten Element folgt ein weiteres Byte.'
+                : `Nach dem dekodierten Element folgen ${extra} weitere Byte.`;
         diagnostic.message = `${extra} extra byte${extra === 1 ? '' : 's'} after the decoded item (at byte ${diagnostic.byteOffset}).`;
     }
-    return failure(diagnostic, `Invalid CBOR: ${diagnostic.message}`, bytes);
+    return failure(diagnostic, msg(`Invalid CBOR: ${diagnostic.message}`, `Ungültiges CBOR. ${reason}`), bytes);
 }
 
 function decodeInput(text: string, limits: Limits, binary: Uint8Array | null): ParsedInput | ValidationError {
@@ -51,7 +62,10 @@ function decodeInput(text: string, limits: Limits, binary: Uint8Array | null): P
     try {
         input = binary ? { bytes: binary, encoding: 'file' } : parseBinaryInput(text);
     } catch (error) {
-        return failure(issue('input', 'ERR_INPUT_ENCODING', error));
+        return failure(
+            issue('input', 'ERR_INPUT_ENCODING', error),
+            msg(errorMessage(error), error instanceof LocalizedError ? error.de : 'Ungültige Eingabekodierung.')
+        );
     }
     try {
         return { ...input, value: decodeCbor(input.bytes, { strict: true, limits }) };
@@ -82,9 +96,15 @@ function encodeInput(text: string, detect: boolean, limits: Limits): ParsedInput
             errorMessage(error).startsWith('The JSON text is malformed');
         return failure(
             issue('json', 'ERR_JSON_ENCODE', error),
-            malformed
-                ? `Invalid JSON: ${errorMessage(error)}`
-                : `Cannot express this document as CBOR: ${errorMessage(error)}`
+            msg(
+                malformed
+                    ? `Invalid JSON: ${errorMessage(error)}`
+                    : `Cannot express this document as CBOR: ${errorMessage(error)}`,
+                malformed
+                    ? 'Ungültiges JSON. Prüfen Sie die Syntax der Eingabe.'
+                    : 'Das Dokument lässt sich nicht als CBOR kodieren. ' +
+                          explanation(error instanceof McborError ? error.code : '', errorMessage(error))
+            )
         );
     }
     // Generated tags and decimal fractions also count towards the budget.
@@ -97,40 +117,66 @@ function decodeVerdict(input: ParsedInput, readings: Reading[], signatures: Sign
     if (invalid.length)
         return {
             kind: 'error',
-            message:
+            message: msg(
                 `Well-formed CBOR, but ${
                     invalid.length === 1
                         ? 'a tag-44252 item is not a valid metrological value'
                         : `${invalid.length} tag-44252 items are not valid metrological values`
                 }` + ` — ${invalid[0].path}: ${invalid[0].text}`,
+                `Syntaktisch gültiges CBOR, aber ${invalid.length === 1 ? 'ein ungültiger Messwert' : invalid.length + ' ungültige Messwerte'} mit Tag 44252 — ${invalid[0].path}: ${explanation(invalid[0].diagnostic.code, invalid[0].text)}`
+            ),
             details: diagnosticDetails(invalid[0].diagnostic),
         };
     if (failedEntry) {
         const failure = failedEntry.lines.find((line) => line.kind === 'error')?.text ?? failedEntry.title;
         const reason = failedEntry.trustFailure ? 'certificate trust failed' : 'a signature does not verify';
-        return { kind: 'error', message: `Well-formed CBOR, but ${reason} — ${failedEntry.path}: ${failure}` };
+        return {
+            kind: 'error',
+            message: msg(
+                `Well-formed CBOR, but ${reason} — ${failedEntry.path}: ${failure.en}`,
+                `Syntaktisch gültiges CBOR, aber ${failedEntry.trustFailure ? 'das Zertifikat ist nicht vertrauenswürdig' : 'eine Signatur ist ungültig'} — ${failedEntry.path}: ${failure.de}`
+            ),
+        };
     }
 
     const summary = signatureSummary(signatures);
     if (input.strictError)
         return {
             kind: 'warn',
-            message: [`Well-formed CBOR, but not the deterministic encoding: ${input.strictError.message}`, summary]
-                .filter(Boolean)
-                .join(' · '),
+            message: msg(
+                [`Well-formed CBOR, but not the deterministic encoding: ${input.strictError.message}`, summary.en]
+                    .filter(Boolean)
+                    .join(' · '),
+                [
+                    `Syntaktisch gültiges CBOR, aber keine deterministische Kodierung. ${explanation(input.strictError.code, input.strictError.message)}`,
+                    summary.de,
+                ]
+                    .filter(Boolean)
+                    .join(' · ')
+            ),
             details: [...diagnosticDetails(input.strictError), 'decoded leniently'],
         };
 
     return {
         kind: signatures.some((entry) => entry.trust === 'unchecked') ? 'warn' : 'ok',
-        message: [
-            'Valid CBOR — deterministic encoding',
-            `${input.bytes.length} bytes (${input.encoding})`,
-            readings.length && `${readings.length} reading${readings.length === 1 ? '' : 's'}`,
-            summary,
-        ]
-            .filter(Boolean)
-            .join(' · '),
+        message: msg(
+            [
+                'Valid CBOR — deterministic encoding',
+                `${input.bytes.length} bytes (${input.encoding})`,
+                readings.length && readingCount(readings.length).en,
+                summary.en,
+            ]
+                .filter(Boolean)
+                .join(' · '),
+            [
+                'Gültiges CBOR — deterministische Kodierung',
+                `${input.bytes.length} Byte (${input.encoding === 'file' ? 'Datei' : input.encoding})`,
+                readings.length && readingCount(readings.length).de,
+                summary.de,
+            ]
+                .filter(Boolean)
+                .join(' · ')
+        ),
     };
 }
 
@@ -148,7 +194,8 @@ export function analyze({
 }: ValidationRequest): ValidationResponse {
     if (binary) validateFileSize(binary.length, maxKiB);
     if (payload) validateFileSize(payload.length, maxKiB);
-    if (!binary && utf8(text).length > maxKiB * 1024) limit(`Input text exceeds ${maxKiB} KiB.`);
+    if (!binary && utf8(text).length > maxKiB * 1024)
+        limit(msg(`Input text exceeds ${maxKiB} KiB.`, `Der Eingabetext überschreitet ${maxKiB} KiB.`));
 
     const decode = mode === 'decode';
     const limits = decoderLimits(maxDepth);
@@ -166,20 +213,26 @@ export function analyze({
     for (const reading of readings) if (!reading.ok) diagnostics.push(reading.diagnostic);
     for (const entry of signatures) if (entry.diagnostic) diagnostics.push(entry.diagnostic);
     if (input.strictError) diagnostics.push(input.strictError);
-    if (supplied.error) diagnostics.push(issue('key', 'ERR_VERIFICATION_KEY', supplied.error));
+    if (supplied.error) diagnostics.push(issue('key', 'ERR_VERIFICATION_KEY', supplied.error.en));
 
     const verification = { descriptions: supplied.keys.map((key) => key.description), error: supplied.error };
     const verdict: Verdict = decode
         ? decodeVerdict(input, readings, signatures)
         : {
               kind: 'ok',
-              message:
+              message: msg(
                   `Encoded to ${bytes.length} bytes of deterministic CBOR` +
-                  (detect
-                      ? ` · ${readings.length} reading${readings.length === 1 ? '' : 's'} converted to tag 44252`
-                      : ' · reading detection off'),
+                      (detect
+                          ? ` · ${readingCount(readings.length).en} converted to tag 44252`
+                          : ' · reading detection off'),
+                  `Als ${bytes.length} Byte deterministisches CBOR kodiert · ` +
+                      (detect
+                          ? `${readingCount(readings.length).de} in Tag 44252 umgewandelt`
+                          : 'Messwerterkennung deaktiviert')
+              ),
           };
-    checkOutput(JSON.stringify({ readings, signatures, verification }));
+    // Translations are presentation data. Keep the validation budget independent of language.
+    checkOutput(JSON.stringify({ readings, signatures, verification }, (_key, value) => value?.en ?? value));
     return {
         value,
         strict,

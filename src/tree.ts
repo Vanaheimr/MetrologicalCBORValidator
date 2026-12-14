@@ -14,6 +14,10 @@ import {
     UnitRegistry,
 } from '@vanaheimr/metrological-cbor';
 import { CoseSign1, algorithmById, headerLabelName } from '@vanaheimr/cose';
+import { msg, type Message } from './i18n.ts';
+import { setText } from './language.ts';
+import { explanation } from './diagnostics-de.ts';
+import { McborError } from '@vanaheimr/metrological-cbor';
 import { markRange } from './inspector.ts';
 
 interface TreeContext {
@@ -70,6 +74,54 @@ const DISTRIBUTION_NAMES: Record<number, string> = {
     5: 'student-t',
 };
 
+const labels: Record<string, string> = {
+    'standard date/time string': 'Datum und Uhrzeit als Text',
+    'epoch-based date/time': 'Datum und Uhrzeit seit der Epoche',
+    'unsigned bignum': 'große vorzeichenlose Ganzzahl',
+    'negative bignum': 'große negative Ganzzahl',
+    'decimal fraction': 'Dezimalbruch',
+    bigfloat: 'binäre Gleitkommazahl',
+    'expected base64url encoding': 'Base64url-Kodierung erwartet',
+    'expected base64 encoding': 'Base64-Kodierung erwartet',
+    'expected base16 encoding': 'Base16-Kodierung erwartet',
+    'encoded CBOR data item': 'kodiertes CBOR-Element',
+    'MIME message': 'MIME-Nachricht',
+    'self-described CBOR': 'selbstbeschreibendes CBOR',
+    'Metrological value': 'Messwert',
+    magnitude: 'Betrag',
+    'coverage factor': 'Erweiterungsfaktor',
+    'coverage probability': 'Überdeckungswahrscheinlichkeit',
+    distribution: 'Verteilung',
+    'degrees of freedom': 'Freiheitsgrade',
+    normal: 'Normalverteilung',
+    rectangular: 'Rechteckverteilung',
+    triangular: 'Dreiecksverteilung',
+    'u-shaped': 'U-förmig',
+    'student-t': 'Student-t-Verteilung',
+    value: 'Wert',
+    unit: 'Einheit',
+    prefix: 'Präfix',
+    uncertainty: 'Messunsicherheit',
+    protected: 'geschützt',
+    unprotected: 'ungeschützt',
+    payload: 'Nutzdaten',
+    signature: 'Signatur',
+    signatures: 'Signaturen',
+    recipients: 'Empfänger',
+    ciphertext: 'Geheimtext',
+    'unknown unit id': 'unbekannte Einheitenkennung',
+    'unknown unit symbol': 'unbekanntes Einheitenzeichen',
+    'invalid prefix': 'ungültiges Präfix',
+    'no prefix': 'kein Präfix',
+    'contains CBOR': 'enthält CBOR',
+    'detached payload': 'externe Nutzdaten',
+    'empty bucket': 'leerer Headerbereich',
+    empty: 'leer',
+    'unknown algorithm': 'unbekannter Algorithmus',
+};
+function term(name: string) {
+    return Object.hasOwn(labels, name) ? msg(name, labels[name]) : name;
+}
 const MAX_TREE_NODES = 4000;
 
 function formatFloat(value: number, width: number) {
@@ -78,8 +130,9 @@ function formatFloat(value: number, width: number) {
     return { text, kind: `float${width * 8}` };
 }
 
-const chip = (text: string, kind = '') => h('span', `chip ${kind}`.trim(), text);
-const badge = (text: string, kind = 'badge-info') => h('span', `badge ${kind}`, text);
+const chip = (text: string | Message, kind = '') => h('span', `chip ${kind}`.trim(), text);
+const badge = (text: string | Message, kind = 'badge-info') =>
+    h('span', `badge ${kind}`, typeof text === 'string' ? term(text) : text);
 
 function keyElement(key: CborValue, ctx: TreeContext) {
     const parts = [];
@@ -156,7 +209,8 @@ function readingBadgeFor(tagValue: CborValue, ctx: TreeContext) {
         const reading = metrologicalValueFromCbor(tagValue, { strict: ctx.state.strict });
         return badge(formatMetrologicalValue(reading), 'badge-reading');
     } catch (error) {
-        return badge(errorMessage(error), 'badge-error');
+        const detail = errorMessage(error);
+        return badge(msg(detail, explanation(error instanceof McborError ? error.code : '', detail)), 'badge-error');
     }
 }
 
@@ -164,23 +218,35 @@ function coseSummaryFor(tagValue: CborValue) {
     try {
         const message = CoseSign1.parse(tagValue);
         const parts = [];
-        parts.push(message.algorithm ? message.algorithm.name : 'unknown algorithm');
+        const title = message.algorithm?.name ?? 'unknown algorithm';
+        parts.push(title);
         const kid = message.keyIdentifier;
         if (kid) {
             const printable = printableBytes(kid);
             parts.push(`kid ${printable ? `"${printable}"` : bytesToHex(kid)}`);
         }
+        const german = [message.algorithm?.name ?? labels[title], ...parts.slice(1)];
         parts.push(message.payload === null ? 'detached payload' : `payload ${message.payload.length} bytes`);
-        return badge(parts.join(' · '), 'badge-cose');
+        german.push(message.payload === null ? labels['detached payload'] : `Nutzdaten ${message.payload.length} Byte`);
+        return badge(msg(parts.join(' · '), german.join(' · ')), 'badge-cose');
     } catch (error) {
-        return badge(`not a valid COSE_Sign1: ${errorMessage(error)}`, 'badge-warn');
+        return badge(
+            msg(
+                `not a valid COSE_Sign1: ${errorMessage(error)}`,
+                `Ungültige COSE_Sign1-Nachricht. ${errorMessage(error)}`
+            ),
+            'badge-warn'
+        );
     }
 }
 
 function renderBytes(value: Extract<CborValue, { type: 'bytes' }>, ctx: TreeContext) {
     const bytes = value.value;
     const hex = bytesToHex(bytes);
-    const size = chip(`${bytes.length} ${bytes.length === 1 ? 'byte' : 'bytes'}`, 'chip-size');
+    const size = chip(
+        msg(`${bytes.length} ${bytes.length === 1 ? 'byte' : 'bytes'}`, `${bytes.length} Byte`),
+        'chip-size'
+    );
     const roleBadge = roleBadgeFor(ctx.role);
     const bareCtx = { ...ctx, role: undefined };
 
@@ -198,7 +264,7 @@ function renderBytes(value: Extract<CborValue, { type: 'bytes' }>, ctx: TreeCont
                     h('span', 'bytes-preview', shortHex(hex)),
                 ],
                 [],
-                [h('div', 'decoded-caption', 'decoded content:'), child]
+                [h('div', 'decoded-caption', msg('decoded content:', 'Dekodierter Inhalt')), child]
             );
         }
     }
@@ -212,7 +278,11 @@ function renderBytes(value: Extract<CborValue, { type: 'bytes' }>, ctx: TreeCont
     );
 }
 
-const shortHex = (hex: string) => (hex.length > 96 ? `${hex.slice(0, 96)}… (+${(hex.length - 96) / 2} bytes)` : hex);
+const shortHex = (hex: string) => {
+    if (hex.length <= 96) return hex;
+    const preview = `${hex.slice(0, 96)}… (+${(hex.length - 96) / 2}`;
+    return msg(preview + ' bytes)', preview + ' Byte)');
+};
 
 function renderNode(value: CborValue, ctx: TreeContext): HTMLElement | null {
     const state = ctx.state;
@@ -292,7 +362,13 @@ function buildNode(value: CborValue, ctx: TreeContext) {
                 ctx,
                 [
                     chip('array', 'chip-type'),
-                    chip(`${value.items.length} ${value.items.length === 1 ? 'item' : 'items'}`, 'chip-size'),
+                    chip(
+                        msg(
+                            `${value.items.length} ${value.items.length === 1 ? 'item' : 'items'}`,
+                            `${value.items.length} ${value.items.length === 1 ? 'Element' : 'Elemente'}`
+                        ),
+                        'chip-size'
+                    ),
                 ],
                 [],
                 children,
@@ -329,7 +405,12 @@ function buildNode(value: CborValue, ctx: TreeContext) {
                             if (element && algorithm)
                                 appendBadge(
                                     element,
-                                    badge(algorithm.name + (algorithm.deprecated ? ' (deprecated)' : ''), 'badge-cose')
+                                    badge(
+                                        algorithm.deprecated
+                                            ? msg(algorithm.name + ' (deprecated)', algorithm.name + ' (veraltet)')
+                                            : algorithm.name,
+                                        'badge-cose'
+                                    )
                                 );
                             return element;
                         }
@@ -348,7 +429,13 @@ function buildNode(value: CborValue, ctx: TreeContext) {
                 ctx,
                 [
                     chip('map', 'chip-type'),
-                    chip(`${value.entries.length} ${value.entries.length === 1 ? 'entry' : 'entries'}`, 'chip-size'),
+                    chip(
+                        msg(
+                            `${value.entries.length} ${value.entries.length === 1 ? 'entry' : 'entries'}`,
+                            `${value.entries.length} ${value.entries.length === 1 ? 'Eintrag' : 'Einträge'}`
+                        ),
+                        'chip-size'
+                    ),
                 ],
                 [],
                 children,
@@ -389,7 +476,12 @@ function buildNode(value: CborValue, ctx: TreeContext) {
             }
 
             const child = renderNode(value.value, childCtx);
-            return containerNode(ctx, [chip(`tag ${value.tag}`, 'chip-type chip-tag')], badges, child ? [child] : []);
+            return containerNode(
+                ctx,
+                [chip(msg(`tag ${value.tag}`, `Tag ${value.tag}`), 'chip-type chip-tag')],
+                badges,
+                child ? [child] : []
+            );
         }
     }
 }
@@ -407,7 +499,18 @@ export function renderTree(value: CborValue, strict: boolean, embedded: Embedded
     if (root) container.append(root);
     if (state.truncated)
         container.append(
-            h('div', 'tree-truncated', `Rendering stopped after ${MAX_TREE_NODES} data items — the document continues.`)
+            h(
+                'div',
+                'tree-truncated',
+                msg(
+                    `Rendering stopped after ${MAX_TREE_NODES} data items — the document continues.`,
+                    `Anzeige nach ${MAX_TREE_NODES} Datenelementen abgebrochen. Das Dokument enthält weitere Daten.`
+                )
+            )
         );
-    $('treeMeta').textContent = `${state.count}${state.truncated ? '+' : ''} data items`;
+    const count = String(state.count) + (state.truncated ? '+' : '');
+    setText(
+        $('treeMeta'),
+        msg(count + ' data items', count + (state.count === 1 ? ' Datenelement' : ' Datenelemente'))
+    );
 }

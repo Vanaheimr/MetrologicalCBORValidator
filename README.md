@@ -45,6 +45,21 @@ Two directions, switchable on the page:
 Built on [@vanaheimr/metrological-cbor](https://www.npmjs.com/package/@vanaheimr/metrological-cbor)
 and [@vanaheimr/cose](https://www.npmjs.com/package/@vanaheimr/cose).
 
+## Language
+
+Choose **English** or **Deutsch** in the header. On the first visit the
+validator uses the first supported language in the browser's preferences
+and falls back to English. A manual selection is saved as `mcbor.language`
+in local storage. With storage disabled the switch still works for the
+current page. Neither language requires a network request.
+
+Switching language updates controls, example labels, diagnostics, signature
+checks and accessible names in place. It keeps the input, imported files,
+keys, expanded tree nodes and byte selection intact. Validation does not run
+again. The CBOR bytes, JSON, metrological notation, paths, error codes and
+English version 1 reports remain unchanged. Some technical details supplied
+by the codec and COSE libraries use their original English wording.
+
 ## Files and byte inspection
 
 Drop one binary CBOR file onto the editor or use **Open .cbor**. The editor

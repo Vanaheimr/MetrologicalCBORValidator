@@ -1,3 +1,4 @@
+import { LocalizedError, msg, type Message } from './i18n.ts';
 import { bytesToHex } from '@vanaheimr/metrological-cbor';
 import { CoseSign1, CoseSign, CoseKey, X509Certificate } from '@vanaheimr/cose';
 import { limit, LimitError } from './limits.ts';
@@ -10,7 +11,7 @@ import { walkContent, formatPath } from './content.ts';
 
 interface SuppliedKeys {
     keys: ReturnType<typeof readOneKey>[];
-    error: string | null;
+    error: Message | null;
 }
 
 function verificationOptions(message: CoseSign1 | CoseSign, payload: Uint8Array | null): VerifyOptions {
@@ -31,7 +32,7 @@ function readOneKey(bytes: Uint8Array) {
             key: certificate.publicKey,
             anchor: certificate,
             kid: null,
-            description: `certificate ${certificate.subject}`,
+            description: msg(`certificate ${certificate.subject}`, `Zertifikat ${certificate.subject}`),
         };
     }
 
@@ -41,9 +42,12 @@ function readOneKey(bytes: Uint8Array) {
         key: key.isPrivate ? key.publicKey() : key,
         anchor: null,
         kid: key.keyIdentifier,
-        description:
+        description: msg(
             `COSE_Key${kid ? ` "${kid}"` : ''}${key.curve ? ` on ${key.curve.name}` : ''}` +
-            (key.isPrivate ? ' (private — only its public half is used)' : ''),
+                (key.isPrivate ? ' (private — only its public half is used)' : ''),
+            `COSE_Key${kid ? ` "${kid}"` : ''}${key.curve ? ` auf ${key.curve.name}` : ''}` +
+                (key.isPrivate ? ' (privat — nur der öffentliche Teil wird verwendet)' : '')
+        ),
     };
 }
 
@@ -85,7 +89,8 @@ export function readVerificationKey(text: string) {
         }
     } catch (error) {
         verification.keys = [];
-        verification.error = errorMessage(error);
+        const detail = errorMessage(error);
+        verification.error = msg(detail, error instanceof LocalizedError ? error.de : detail);
     }
     return verification;
 }
@@ -95,11 +100,21 @@ const kidText = (kid: Uint8Array) => (printableBytes(kid) ? `"${printableBytes(k
 const describeKid = (kid: Uint8Array | null) => (kid ? ` · kid ${kidText(kid)}` : '');
 const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((byte, i) => byte === b[i]);
 
-const passed = (text: string): Check => ({ kind: 'ok', text });
-const failed = (text: string): Check => ({ kind: 'error', text });
-const pending = (text: string): Check => ({ kind: 'idle', text });
+const passed = (text: Message): Check => ({ kind: 'ok', text });
+const failed = (text: Message): Check => ({ kind: 'error', text });
+const pending = (text: Message): Check => ({ kind: 'idle', text });
 
-const NO_KEY = "Not checked: no key. Paste the signer's public key — a COSE_Key, or an X.509 certificate — above.";
+function signatureTitle(name: Message, algorithm: string | undefined, kid: Uint8Array | null) {
+    const suffix = describeKid(kid);
+    return msg(
+        `${name.en} · ${algorithm ?? 'algorithm unknown'}${suffix}`,
+        `${name.de} · ${algorithm ?? 'unbekannter Algorithmus'}${suffix}`
+    );
+}
+const NO_KEY = msg(
+    "Not checked: no key. Paste the signer's public key — a COSE_Key, or an X.509 certificate — above.",
+    'Nicht geprüft. Geben Sie oben den öffentlichen Schlüssel der unterzeichnenden Person als COSE_Key oder X.509-Zertifikat ein.'
+);
 
 /**
  * Checks one signature against the keys supplied. A key identifier is only a
@@ -113,31 +128,57 @@ function checkWithSuppliedKeys(supplied: SuppliedKeys, kid: Uint8Array | null, v
 
     const candidates = supplied.keys.filter((entry) => !kid || !entry.kid || sameBytes(entry.kid, kid));
     if (candidates.length === 0 && kid)
-        return pending(`Not checked: none of the keys you supplied has its key identifier, ${kidText(kid)}.`);
+        return pending(
+            msg(
+                `Not checked: none of the keys you supplied has its key identifier, ${kidText(kid)}.`,
+                `Nicht geprüft. Keiner der angegebenen Schlüssel hat die Kennung ${kidText(kid)}.`
+            )
+        );
 
     const reasons = [];
     for (const candidate of candidates) {
         const result = verify(candidate.key);
-        if (result.verified) return passed(`Verified with the ${candidate.description} you supplied.`);
+        if (result.verified)
+            return passed(
+                msg(
+                    `Verified with the ${candidate.description.en} you supplied.`,
+                    `Signatur bestätigt mit ${candidate.description.de}.`
+                )
+            );
         reasons.push(result.reason);
     }
 
     return candidates.length === 1
-        ? failed(`Does not verify with the ${candidates[0].description} you supplied: ${reasons[0]}`)
+        ? failed(
+              msg(
+                  `Does not verify with the ${candidates[0].description.en} you supplied: ${reasons[0]}`,
+                  `Signaturprüfung mit ${candidates[0].description.de} fehlgeschlagen. ${reasons[0]}`
+              )
+          )
         : failed(
-              `Verifies with none of the ${candidates.length} keys you supplied: ${[...new Set(reasons)].join(' ')}`
+              msg(
+                  `Verifies with none of the ${candidates.length} keys you supplied: ${[...new Set(reasons)].join(' ')}`,
+                  `Keiner der ${candidates.length} angegebenen Schlüssel bestätigt die Signatur. ${[...new Set(reasons)].join(' ')}`
+              )
           );
 }
 
 function checkSign1(message: CoseSign1, path: string, supplied: SuppliedKeys, options: VerifyOptions) {
     const entry: Signature = {
         path,
-        title: `COSE_Sign1 · ${message.algorithm?.name ?? 'algorithm unknown'}${describeKid(message.keyIdentifier)}`,
+        title: signatureTitle(msg('COSE_Sign1', 'COSE_Sign1'), message.algorithm?.name, message.keyIdentifier),
         lines: [],
     };
 
     if (message.isDetached && options.detachedPayload == null) {
-        entry.lines.push(pending('The payload is detached — import the original payload to verify this signature.'));
+        entry.lines.push(
+            pending(
+                msg(
+                    'The payload is detached — import the original payload to verify this signature.',
+                    'Importieren Sie die externen Originalnutzdaten, um diese Signatur zu prüfen.'
+                )
+            )
+        );
         return entry;
     }
 
@@ -145,7 +186,14 @@ function checkSign1(message: CoseSign1, path: string, supplied: SuppliedKeys, op
     try {
         chain = message.certificateChain;
     } catch (error) {
-        entry.lines.push(failed(`Invalid certificate chain. ${errorMessage(error)}`));
+        entry.lines.push(
+            failed(
+                msg(
+                    `Invalid certificate chain. ${errorMessage(error)}`,
+                    `Ungültige Zertifikatskette. ${errorMessage(error)}`
+                )
+            )
+        );
         return entry;
     }
 
@@ -171,29 +219,69 @@ function checkSign1(message: CoseSign1, path: string, supplied: SuppliedKeys, op
     entry.lines.push(
         signature.verified
             ? passed(
-                  `Signature valid for the embedded certificate (x5chain) · ${signer.subject} · ${formatDate(signer.notBefore)} to ${formatDate(signer.notAfter)}`
+                  msg(
+                      `Signature valid for the embedded certificate (x5chain) · ${signer.subject} · ${formatDate(signer.notBefore)} to ${formatDate(signer.notAfter)}`,
+                      `Signatur für das eingebettete Zertifikat gültig (x5chain) · ${signer.subject} · ${formatDate(signer.notBefore)} bis ${formatDate(signer.notAfter)}`
+                  )
               )
-            : failed(`Signature invalid for the embedded certificate. ${signature.reason}`)
+            : failed(
+                  msg(
+                      `Signature invalid for the embedded certificate. ${signature.reason}`,
+                      `Die Signatur ist für das eingebettete Zertifikat ungültig. ${signature.reason}`
+                  )
+              )
     );
 
     if (!validation) {
         entry.trust = 'unchecked';
-        entry.lines.push(pending('Certificate chain not checked. Supply a trusted certificate to validate it.'), {
-            kind: 'warn',
-            text: 'Trust not established. The embedded certificate alone cannot establish trust.',
-        });
+        entry.lines.push(
+            pending(
+                msg(
+                    'Certificate chain not checked. Supply a trusted certificate to validate it.',
+                    'Zertifikatskette nicht geprüft. Geben Sie zur Prüfung ein vertrauenswürdiges Zertifikat an.'
+                )
+            ),
+            {
+                kind: 'warn',
+                text: msg(
+                    'Trust not established. The embedded certificate alone cannot establish trust.',
+                    'Vertrauen nicht bestätigt. Das eingebettete Zertifikat allein reicht dafür nicht aus.'
+                ),
+            }
+        );
     } else {
         entry.lines.push(
             validation.verified
-                ? passed('Certificate chain valid against the supplied certificate.')
-                : failed(`Certificate chain validation failed. ${validation.reason}`)
+                ? passed(
+                      msg(
+                          'Certificate chain valid against the supplied certificate.',
+                          'Die Zertifikatskette ist für das angegebene Zertifikat gültig.'
+                      )
+                  )
+                : failed(
+                      msg(
+                          `Certificate chain validation failed. ${validation.reason}`,
+                          `Die Prüfung der Zertifikatskette ist fehlgeschlagen. ${validation.reason}`
+                      )
+                  )
         );
         entry.trust = binding?.verified ? 'trusted' : 'failed';
         entry.trustFailure = signature.verified && !binding?.verified;
         entry.lines.push(
             binding?.verified
-                ? passed('Message trusted via the supplied certificate.')
-                : failed('Message not trusted.' + (signature.verified && binding ? ' ' + binding.reason : ''))
+                ? passed(
+                      msg(
+                          'Message trusted via the supplied certificate.',
+                          'Die Nachricht ist über das angegebene Zertifikat vertrauenswürdig.'
+                      )
+                  )
+                : failed(
+                      msg(
+                          'Message not trusted.' + (signature.verified && binding ? ' ' + binding.reason : ''),
+                          'Die Nachricht ist nicht vertrauenswürdig.' +
+                              (signature.verified && binding ? ' ' + binding.reason : '')
+                      )
+                  )
         );
     }
 
@@ -207,16 +295,16 @@ function checkSign1(message: CoseSign1, path: string, supplied: SuppliedKeys, op
  */
 interface CounterKind {
     label: 7 | 11;
-    title: string;
+    title: Message;
     read(message: CoseSign1): readonly CoseSignature[];
     verify(message: CoseSign1, signature: CoseSignature, key: CoseKey, options: VerifyOptions): Verification;
-    note: string | null;
+    note: Message | null;
 }
 
 const COUNTERSIGNATURE_KINDS: CounterKind[] = [
     {
         label: 11,
-        title: 'Countersignature',
+        title: msg('Countersignature', 'Gegensignatur'),
         read: (message) => message.countersignatures,
         verify: (message, countersignature, key, options) =>
             message.verifyCountersignature(countersignature, key, options),
@@ -224,13 +312,15 @@ const COUNTERSIGNATURE_KINDS: CounterKind[] = [
     },
     {
         label: 7,
-        title: 'Countersignature (RFC 8152)',
+        title: msg('Countersignature (RFC 8152)', 'Gegensignatur (RFC 8152)'),
         read: (message) => message.rfc8152Countersignatures,
         verify: (message, countersignature, key, options) =>
             message.verifyRfc8152Countersignature(countersignature, key, options),
-        note:
+        note: msg(
             'The countersignature of RFC 8152 covers the payload but not the signature — it does not show that ' +
-            'its signer saw this signature, which is why RFC 9338 replaced it.',
+                'its signer saw this signature, which is why RFC 9338 replaced it.',
+            'Die Gegensignatur nach RFC 8152 erfasst nur die Nutzdaten. Sie belegt nicht, dass die gegenzeichnende Person die Signatur gesehen hat. RFC 9338 ersetzt dieses Verfahren.'
+        ),
     },
 ];
 
@@ -257,26 +347,38 @@ function checkCountersignatures(
                     entry: {
                         path: `${path}[1][${kind.label}]`,
                         title: kind.title,
-                        lines: [failed(`Not a countersignature: ${errorMessage(error)}`)],
+                        lines: [
+                            failed(
+                                msg(
+                                    `Not a countersignature: ${errorMessage(error)}`,
+                                    `Ungültige Gegensignatur. ${errorMessage(error)}`
+                                )
+                            ),
+                        ],
                     },
                 },
             ];
         }
 
         remaining -= countersignatures.length;
-        if (remaining < 0) limit('More than 256 signatures.');
+        if (remaining < 0) limit(msg('More than 256 signatures.', 'Mehr als 256 Signaturen.'));
         return countersignatures.map((countersignature, index) => {
             const entry: Signature = {
                 path:
                     countersignatures.length === 1
                         ? `${path}[1][${kind.label}]`
                         : `${path}[1][${kind.label}][${index}]`,
-                title: `${kind.title} · ${countersignature.algorithm?.name ?? 'algorithm unknown'}${describeKid(countersignature.keyIdentifier)}`,
+                title: signatureTitle(kind.title, countersignature.algorithm?.name, countersignature.keyIdentifier),
                 lines: [],
             };
             if (message.isDetached && options.detachedPayload == null)
                 entry.lines.push(
-                    pending('The payload is detached — import the original payload to verify this countersignature.')
+                    pending(
+                        msg(
+                            'The payload is detached — import the original payload to verify this countersignature.',
+                            'Importieren Sie die externen Originalnutzdaten, um diese Gegensignatur zu prüfen.'
+                        )
+                    )
                 );
             else
                 entry.lines.push(
@@ -284,7 +386,10 @@ function checkCountersignatures(
                         kind.verify(message, countersignature, key, options)
                     ) ??
                         pending(
-                            "Not checked: no key. Paste the countersigner's public key — a COSE_Key, or an X.509 certificate — above."
+                            msg(
+                                "Not checked: no key. Paste the countersigner's public key — a COSE_Key, or an X.509 certificate — above.",
+                                'Nicht geprüft. Geben Sie oben den öffentlichen Schlüssel für die Gegensignatur als COSE_Key oder X.509-Zertifikat ein.'
+                            )
                         )
                 );
             if (kind.note) entry.lines.push(pending(kind.note));
@@ -295,16 +400,21 @@ function checkCountersignatures(
 }
 
 function checkSign(message: CoseSign, path: string, supplied: SuppliedKeys, remaining: number, options: VerifyOptions) {
-    if (message.signatures.length > remaining) limit('More than 256 signatures.');
+    if (message.signatures.length > remaining) limit(msg('More than 256 signatures.', 'Mehr als 256 Signaturen.'));
     return message.signatures.map((signature, index) => {
         const entry: Signature = {
             path: `${path}.signatures[${index}]`,
-            title: `COSE_Sign · ${signature.algorithm?.name ?? 'algorithm unknown'}${describeKid(signature.keyIdentifier)}`,
+            title: signatureTitle(msg('COSE_Sign', 'COSE_Sign'), signature.algorithm?.name, signature.keyIdentifier),
             lines: [],
         };
         if (message.isDetached && options.detachedPayload == null)
             entry.lines.push(
-                pending('The payload is detached — import the original payload to verify this signature.')
+                pending(
+                    msg(
+                        'The payload is detached — import the original payload to verify this signature.',
+                        'Importieren Sie die externen Originalnutzdaten, um diese Signatur zu prüfen.'
+                    )
+                )
             );
         else
             entry.lines.push(
@@ -328,7 +438,7 @@ export function collectSignatures(
     walkContent(value, content, (item, path, prefix) => {
         if (item.type !== 'tag' || (Number(item.tag) !== 18 && Number(item.tag) !== 98)) return;
         const remaining = MAX_SIGNATURES - list.length;
-        if (remaining <= 0) limit('More than 256 signatures.');
+        if (remaining <= 0) limit(msg('More than 256 signatures.', 'Mehr als 256 Signaturen.'));
         const where = formatPath(prefix, path);
         try {
             const sign1 = item.tag === 18n;
@@ -360,7 +470,7 @@ export function collectSignatures(
                     entry.diagnostic = issue(
                         'signature',
                         code,
-                        problem.text,
+                        problem.text.en,
                         entry.path,
                         locations.get(node ?? item)?.start
                     );
@@ -370,16 +480,19 @@ export function collectSignatures(
             }
         } catch (error) {
             if (error instanceof LimitError) throw error;
-            const text = `Not a valid COSE message: ${errorMessage(error)}`;
+            const text = msg(
+                `Not a valid COSE message: ${errorMessage(error)}`,
+                `Ungültige COSE-Nachricht. ${errorMessage(error)}`
+            );
             list.push({
                 path: where,
-                title: Number(item.tag) === 18 ? 'COSE_Sign1' : 'COSE_Sign',
+                title: Number(item.tag) === 18 ? msg('COSE_Sign1', 'COSE_Sign1') : msg('COSE_Sign', 'COSE_Sign'),
                 lines: [failed(text)],
-                diagnostic: issue('signature', 'ERR_COSE_MESSAGE', text, where, locations.get(item)?.start),
+                diagnostic: issue('signature', 'ERR_COSE_MESSAGE', text.en, where, locations.get(item)?.start),
             });
         }
     });
 
-    if (list.length > MAX_SIGNATURES) limit('More than 256 signatures.');
+    if (list.length > MAX_SIGNATURES) limit(msg('More than 256 signatures.', 'Mehr als 256 Signaturen.'));
     return list;
 }

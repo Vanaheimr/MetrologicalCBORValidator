@@ -1,3 +1,4 @@
+import { msg, type Message } from './i18n.ts';
 import { utf8 } from './conversion.ts';
 import type { Mode } from './model.ts';
 import {
@@ -25,7 +26,7 @@ import {
     label,
 } from '@vanaheimr/cose';
 
-export type Examples = Record<Mode, { label: string; value: string; key?: string }[]>;
+export type Examples = Record<Mode, { label: string | Message; value: string; key?: string }[]>;
 
 const SESSION_JSON = {
     meter: '1ISA0000000042',
@@ -89,7 +90,7 @@ export function buildExamples() {
     let sessionBytes;
     try {
         sessionBytes = jsonToMcbor(SESSION_JSON, { readings: 'auto' });
-        examples.decode.push({ label: 'Charging session', value: bytesToHex(sessionBytes) });
+        examples.decode.push({ label: msg('Charging session', 'Ladevorgang'), value: bytesToHex(sessionBytes) });
     } catch {
         /* see above */
     }
@@ -104,7 +105,7 @@ export function buildExamples() {
             });
             const signed = CoseSign1.sign(sessionBytes, key);
             examples.decode.push({
-                label: 'COSE-signed record',
+                label: msg('COSE-signed record', 'COSE-signierter Datensatz'),
                 value: bytesToHex(signed.toBytes()),
                 key: bytesToHex(key.publicKey().toBytes()),
             });
@@ -117,7 +118,7 @@ export function buildExamples() {
                 keyIdentifier: utf8('operator-backend'),
             });
             examples.decode.push({
-                label: 'COSE with countersignature',
+                label: msg('COSE with countersignature', 'COSE mit Gegensignatur'),
                 value: bytesToHex(signed.addCountersignature(backend).toBytes()),
                 key: `${bytesToHex(key.publicKey().toBytes())}\n${bytesToHex(backend.publicKey().toBytes())}`,
             });
@@ -136,7 +137,11 @@ export function buildExamples() {
             const chain = new CoseCertificateChain([X509Certificate.parse(hexToBytes(EXAMPLE_CERTIFICATE))]);
             const headers = CoseHeaders.create(CoseAlgorithms.ESP256).set(label(HeaderLabel.x5Chain), chain.toCbor());
             const signed = CoseSign1.signWithHeaders(sessionBytes, key, headers, null);
-            examples.decode.push({ label: 'COSE with certificate', value: bytesToHex(signed.toBytes()), key: '' });
+            examples.decode.push({
+                label: msg('COSE with certificate', 'COSE mit Zertifikat'),
+                value: bytesToHex(signed.toBytes()),
+                key: '',
+            });
         }
     } catch {
         /* see above */
@@ -147,7 +152,7 @@ export function buildExamples() {
     for (const example of examples.decode) example.key ??= '';
 
     examples.encode.push({
-        label: 'Simple readings',
+        label: msg('Simple readings', 'Einfache Messwerte'),
         value: JSON.stringify(
             {
                 device: 'EVSE-01',
@@ -162,13 +167,13 @@ export function buildExamples() {
     });
 
     examples.encode.push({
-        label: 'Charging session',
+        label: msg('Charging session', 'Ladevorgang'),
         value: JSON.stringify(SESSION_JSON, null, 2),
     });
 
     // Written as text: JSON.stringify could not even hold the counter.
     examples.encode.push({
-        label: 'Exact numbers',
+        label: msg('Exact numbers', 'Exakte Zahlen'),
         value:
             '{\n' +
             '  "registerCount": 18446744073709551615,\n' +

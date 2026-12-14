@@ -1,3 +1,4 @@
+import { LocalizedError, msg, type Message } from './i18n.ts';
 import type { CborValue } from '@vanaheimr/metrological-cbor';
 import { CborError, decode } from '@vanaheimr/metrological-cbor';
 
@@ -5,14 +6,17 @@ const MAX_ITEMS = 10_000;
 
 const MAX_OUTPUT = 2 * 1024 * 1024;
 
-export class LimitError extends Error {}
+export class LimitError extends LocalizedError {}
 
-export function limit(message: string): never {
-    throw new LimitError(`Processing limit exceeded. ${message}`);
+export function limit(message: Message): never {
+    throw new LimitError(
+        msg(`Processing limit exceeded. ${message.en}`, `Verarbeitungsgrenze überschritten. ${message.de}`)
+    );
 }
 
 export function checkOutput(text: string) {
-    if (text.length > MAX_OUTPUT) limit('An output exceeds 2 million characters.');
+    if (text.length > MAX_OUTPUT)
+        limit(msg('An output exceeds 2 million characters.', 'Eine Ausgabe umfasst mehr als 2 Millionen Zeichen.'));
     return text;
 }
 
@@ -36,8 +40,14 @@ export function checkJson(text: string, maxDepth: number, token: RegExp) {
         }
         const container = punctuation === '[' || punctuation === '{';
         if (container || string || number || boolean || nil) {
-            if (++items > MAX_ITEMS) limit('More than 10,000 data items.');
-            if (depth > maxDepth) limit(`Nesting deeper than ${maxDepth} levels.`);
+            if (++items > MAX_ITEMS) limit(msg('More than 10,000 data items.', 'Mehr als 10.000 Datenelemente.'));
+            if (depth > maxDepth)
+                limit(
+                    msg(
+                        `Nesting deeper than ${maxDepth} levels.`,
+                        `Die Verschachtelungstiefe überschreitet ${maxDepth}.`
+                    )
+                );
             if (container) depth++;
         }
     }
@@ -69,8 +79,20 @@ export function inspectDocument(root: CborValue, maxDepth: number, coseTags: Rec
     let decimalDigits = 0;
 
     function visit(item: CborValue, depth: number, role?: string | string[]) {
-        if (--remaining < 0) limit('More than 10,000 data items including embedded CBOR.');
-        if (depth > maxDepth) limit(`Nesting deeper than ${maxDepth} levels including embedded CBOR.`);
+        if (--remaining < 0)
+            limit(
+                msg(
+                    'More than 10,000 data items including embedded CBOR.',
+                    'Mehr als 10.000 Datenelemente einschließlich eingebetteter CBOR-Daten.'
+                )
+            );
+        if (depth > maxDepth)
+            limit(
+                msg(
+                    `Nesting deeper than ${maxDepth} levels including embedded CBOR.`,
+                    `Die Verschachtelungstiefe einschließlich eingebetteter CBOR-Daten überschreitet ${maxDepth}.`
+                )
+            );
 
         const nested = role === 'content' ? 'content' : undefined;
         if (item.type === 'tag') {
@@ -78,7 +100,13 @@ export function inspectDocument(root: CborValue, maxDepth: number, coseTags: Rec
                 // A few bytes of tag 4 can expand into thousands of digits.
                 const exponent = item.value.items[0].value;
                 if (exponent >= -65536n && exponent <= 65536n) decimalDigits += Math.abs(Number(exponent));
-                if (decimalDigits > MAX_OUTPUT) limit('Decimal expansion exceeds the output budget.');
+                if (decimalDigits > MAX_OUTPUT)
+                    limit(
+                        msg(
+                            'Decimal expansion exceeds the output budget.',
+                            'Die Dezimaldarstellung ist für die Ausgabe zu lang.'
+                        )
+                    );
             }
             const roles = coseTags[Number(item.tag)]?.roles;
             const wrapper = nested ? 'embeddedContent' : 'embedded';
@@ -120,7 +148,13 @@ export function inspectDocument(root: CborValue, maxDepth: number, coseTags: Rec
                 (role === 'content' && startsWithSignedMessage(item.value)))
         ) {
             bytesLeft -= item.value.length;
-            if (bytesLeft < 0) limit('Embedded CBOR exceeds 2 MiB in total.');
+            if (bytesLeft < 0)
+                limit(
+                    msg(
+                        'Embedded CBOR exceeds 2 MiB in total.',
+                        'Die eingebetteten CBOR-Daten umfassen insgesamt mehr als 2 MiB.'
+                    )
+                );
             let child;
             try {
                 child = decode(item.value, { strict: false, limits: decoderLimits(maxDepth) });

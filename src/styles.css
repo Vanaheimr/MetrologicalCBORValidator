@@ -159,6 +159,29 @@ button {
     margin-bottom: 24px;
 }
 
+.headline,
+.language {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.headline {
+    justify-content: space-between;
+}
+.language {
+    color: var(--muted);
+    font-size: 0.88rem;
+}
+.language select {
+    font: inherit;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--panel);
+    color: var(--text);
+    padding: 6px 10px;
+    cursor: pointer;
+}
 .site-header h1 {
     margin: 0;
     font-size: 1.7rem;
@@ -242,7 +265,8 @@ button {
     }
 }
 
-.examples {
+.examples,
+#exampleButtons {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -346,6 +370,7 @@ button.ghost:hover {
 .status-message {
     overflow-wrap: anywhere;
     min-width: 0;
+    flex: 1 1 14rem;
 }
 
 textarea#input {
@@ -496,7 +521,7 @@ textarea#input::placeholder {
     margin: 0;
     font-size: 0.92rem;
     font-weight: 600;
-    flex: 0 0 auto;
+    overflow-wrap: anywhere;
 }
 
 .unit-note {

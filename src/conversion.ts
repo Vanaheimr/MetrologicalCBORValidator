@@ -1,3 +1,4 @@
+import { LocalizedError, msg } from './i18n.ts';
 import type { CborValue } from '@vanaheimr/metrological-cbor';
 import { hexToBytes, encode } from '@vanaheimr/metrological-cbor';
 
@@ -33,7 +34,12 @@ export function parseBinaryInput(text: string) {
     const hexish = candidate.replace(/0x/gi, ' ').replace(/[\s,;:]+/g, '');
     if (/^[0-9a-fA-F]+$/.test(hexish)) {
         if (hexish.length % 2 !== 0)
-            throw new Error(`Hexadecimal input has an odd number of digits (${hexish.length}).`);
+            throw new LocalizedError(
+                msg(
+                    `Hexadecimal input has an odd number of digits (${hexish.length}).`,
+                    `Die hexadezimale Eingabe enthält eine ungerade Anzahl von Ziffern (${hexish.length}).`
+                )
+            );
         return { bytes: hexToBytes(hexish), encoding: 'hex' };
     }
 
@@ -47,7 +53,9 @@ export function parseBinaryInput(text: string) {
         }
     }
 
-    throw new Error('The input is neither hexadecimal nor Base64.');
+    throw new LocalizedError(
+        msg('The input is neither hexadecimal nor Base64.', 'Die Eingabe ist weder hexadezimal noch Base64-kodiert.')
+    );
 }
 
 export function compareEncoding(original: Uint8Array, value: CborValue) {
@@ -64,8 +72,11 @@ export function jsonTag(tag: bigint) {
 
 export function validateFileSize(size: number, maxKiB: number) {
     if (!Number.isInteger(maxKiB) || maxKiB < 1 || maxKiB > 1024)
-        throw new Error('Choose an input limit from 1 to 1024 KiB.');
-    if (size > maxKiB * 1024) throw new Error(`File exceeds ${maxKiB} KiB.`);
+        throw new LocalizedError(
+            msg('Choose an input limit from 1 to 1024 KiB.', 'Wählen Sie eine Eingabegrenze von 1 bis 1024 KiB.')
+        );
+    if (size > maxKiB * 1024)
+        throw new LocalizedError(msg(`File exceeds ${maxKiB} KiB.`, `Die Datei ist größer als ${maxKiB} KiB.`));
 }
 
 export const utf8 = (text: string) => new TextEncoder().encode(text);

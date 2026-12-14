@@ -11,6 +11,7 @@ import {
     METROLOGICAL_VALUE_TAG,
     cbor,
 } from '@vanaheimr/metrological-cbor';
+import { msg } from './i18n.ts';
 import { limit } from './limits.ts';
 import type { CborValue, MetrologicalValue } from '@vanaheimr/metrological-cbor';
 import type { Embedded, Locations, Reading } from './model.ts';
@@ -55,7 +56,7 @@ export function collectReadings(value: CborValue, strict: boolean, content: Embe
     const list: Reading[] = [];
     walkContent(value, content, (item, path, prefix) => {
         if (isTagged(item, METROLOGICAL_VALUE_TAG)) {
-            if (list.length >= 1000) limit('More than 1,000 metrological readings.');
+            if (list.length >= 1000) limit(msg('More than 1,000 metrological readings.', 'Mehr als 1.000 Messwerte.'));
             const where = formatPath(prefix, path);
             try {
                 const reading = metrologicalValueFromCbor(item, { strict: strict && prefix === '$' });

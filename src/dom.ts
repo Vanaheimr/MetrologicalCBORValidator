@@ -1,3 +1,5 @@
+import type { Message } from './i18n.ts';
+import { setText } from './language.ts';
 // Check the static page contract on lookup, including the element type.
 const tags = {
     modeDecode: 'button',
@@ -65,14 +67,18 @@ export function $<K extends keyof typeof tags>(id: K) {
     return element as HTMLElementTagNameMap[(typeof tags)[K]];
 }
 
-export type Child = Node | string | number | null | undefined;
+export type Child = Node | Message | string | number | null | undefined;
 
 export function h<K extends keyof HTMLElementTagNameMap>(tag: K, className: string | null, ...children: Child[]) {
     const element = document.createElement(tag);
     if (className) element.className = className;
     for (const child of children) {
         if (child == null) continue;
-        element.append(child instanceof Node ? child : document.createTextNode(String(child)));
+        if (typeof child === 'object' && !(child instanceof Node)) {
+            const target = children.length === 1 ? element : document.createElement('span');
+            setText(target, child);
+            if (target !== element) element.append(target);
+        } else element.append(child instanceof Node ? child : document.createTextNode(String(child)));
     }
     return element;
 }

@@ -11,15 +11,20 @@ import { bytesToHex } from '@vanaheimr/metrological-cbor';
 import { isFailed, isVerified, signatureSummary } from './report.ts';
 import { renderTree } from './tree.ts';
 import { inspectBytes } from './inspector.ts';
+import { msg, type Message, signatureCount } from './i18n.ts';
+import { explanation } from './diagnostics-de.ts';
+import { setText } from './language.ts';
 import { $, h } from './dom.ts';
 
-export function setStatus(kind: Status, message: string, details: string[] = []) {
+export function setStatus(kind: Status, message: Message, details: string[] = []) {
     const status = $('status');
     status.className = `status ${kind}`;
     status.replaceChildren(
         h('span', 'status-icon', { ok: '✓', warn: '△', error: '✕', idle: '·' }[kind] ?? ''),
         h('span', 'status-message', message),
-        ...details.map((text) => h('span', 'status-chip', text))
+        ...details.map((text) =>
+            h('span', 'status-chip', text === 'decoded leniently' ? msg(text, 'tolerant dekodiert') : text)
+        )
     );
 }
 
@@ -30,10 +35,10 @@ function jumpButton(diagnostic: Diagnostic | undefined, jump: Jump) {
     const index = diagnostic.byteOffset;
     const text =
         diagnostic.location === 'end'
-            ? `Go to end (byte ${index})`
+            ? msg(`Go to end (byte ${index})`, `Zum Ende (Byte ${index})`)
             : diagnostic.location === 'item'
-              ? `Show item at byte ${index}`
-              : `Go to byte ${index}`;
+              ? msg(`Show item at byte ${index}`, `Element bei Byte ${index} anzeigen`)
+              : msg(`Go to byte ${index}`, `Zu Byte ${index}`);
     const button = h('button', 'byte-jump', text);
     button.type = 'button';
     button.setAttribute('aria-controls', 'hexOut');
@@ -51,13 +56,17 @@ function renderReadings(readings: Reading[], jump: Jump) {
         return;
     }
     panel.hidden = false;
-    $('readingsMeta').textContent = `${readings.length} × tag 44252`;
+    setText($('readingsMeta'), msg(`${readings.length} × tag 44252`, `${readings.length} × Tag 44252`));
     for (const reading of readings) {
         list.append(
             h(
                 'span',
                 reading.ok ? 'reading-chip' : 'reading-chip reading-bad',
-                h('code', null, reading.text),
+                h(
+                    'code',
+                    null,
+                    reading.ok ? reading.text : msg(reading.text, explanation(reading.diagnostic.code, reading.text))
+                ),
                 reading.note ? h('span', 'reading-note', reading.note) : null,
                 h('span', 'reading-path', reading.path),
                 reading.ok ? null : jumpButton(reading.diagnostic, jump)
@@ -77,18 +86,34 @@ function renderSignatures(signatures: Signature[], verification: VerificationInf
     const keyStatus = $('keyStatus');
     if (verification.error)
         keyStatus.replaceChildren(
-            h('span', 'key-error', `Neither a COSE_Key nor an X.509 certificate: ${verification.error}`)
+            h(
+                'span',
+                'key-error',
+                msg(
+                    `Neither a COSE_Key nor an X.509 certificate: ${verification.error.en}`,
+                    `Weder COSE_Key noch X.509-Zertifikat. ${verification.error.de}`
+                )
+            )
         );
     else if (verification.descriptions.length > 0)
-        keyStatus.replaceChildren(h('span', 'key-ok', `Using the ${verification.descriptions.join(', and the ')}.`));
+        keyStatus.replaceChildren(
+            h(
+                'span',
+                'key-ok',
+                msg(
+                    `Using the ${verification.descriptions.map((d) => d.en).join(', and the ')}.`,
+                    `${verification.descriptions.map((d) => d.de).join(' und ')} ${verification.descriptions.length === 1 ? 'wird' : 'werden'} verwendet.`
+                )
+            )
+        );
     else keyStatus.replaceChildren();
 
-    $('sigMeta').textContent = [
-        `${signatures.length} signature${signatures.length === 1 ? '' : 's'}`,
-        signatureSummary(signatures, true),
-    ]
-        .filter(Boolean)
-        .join(' · ');
+    const count = signatureCount(signatures.length);
+    const summary = signatureSummary(signatures, true);
+    setText(
+        $('sigMeta'),
+        msg([count.en, summary.en].filter(Boolean).join(' · '), [count.de, summary.de].filter(Boolean).join(' · '))
+    );
 
     $('sigList').replaceChildren(
         ...signatures.map((entry) =>
@@ -118,7 +143,7 @@ function renderSignatures(signatures: Signature[], verification: VerificationInf
 export const outputs: Record<string, string> = { hex: '', json: '', diag: '' };
 
 export function showFailure(result: ValidationError) {
-    setStatus('error', result.error, result.details);
+    setStatus('error', msg(result.error, result.errorDe), result.details);
     const { bytes, diagnostics } = result;
     $('results').hidden = !bytes?.length;
     if (!bytes?.length) return;
@@ -158,10 +183,28 @@ export function showResults(result: ValidationResult) {
     $('diagOut').textContent = diag;
     $('jsonPanel').hidden = !json;
     if (json) {
-        $('jsonMeta').textContent = json.error ? '' : json.note ? 'extended rendering' : 'metrological-text.md §3.1';
+        setText(
+            $('jsonMeta'),
+            json.error
+                ? ''
+                : json.note
+                  ? msg('extended rendering', 'erweiterte Darstellung')
+                  : 'metrological-text.md §3.1'
+        );
         $('jsonNote').hidden = !json.note;
-        $('jsonNote').textContent = json.note ?? '';
-        if ('error' in json) $('jsonOut').replaceChildren(h('span', 'json-error', json.error));
+        setText(
+            $('jsonNote'),
+            json.note
+                ? msg(
+                      json.note,
+                      'Das Dokument lässt sich nicht nach metrological-text.md §3.1 als JSON darstellen. Die erweiterte Darstellung verwendet Hexadezimaltext für Bytefolgen, Zeichenketten für große Ganzzahlen und Tag-Nummern, Diagnosenotation für andere Schlüssel und {"cbor:tag", "cbor:content"} für unbekannte Tags.'
+                  )
+                : ''
+        );
+        if (json.error !== undefined)
+            $('jsonOut').replaceChildren(
+                h('span', 'json-error', msg(json.error, 'Für dieses Dokument ist keine JSON-Darstellung verfügbar.'))
+            );
         else if (json.html === null) $('jsonOut').textContent = json.plain;
         else $('jsonOut').innerHTML = json.html;
     }
@@ -179,7 +222,13 @@ export function showResults(result: ValidationResult) {
     if (encoding && encoding !== primary) {
         const warning = jumpButton(encoding, jump);
         if (warning) {
-            warning.textContent = `Encoding warning at byte ${encoding.byteOffset}`;
+            setText(
+                warning,
+                msg(
+                    `Encoding warning at byte ${encoding.byteOffset}`,
+                    `Kodierungswarnung bei Byte ${encoding.byteOffset}`
+                )
+            );
             $('status').append(warning);
         }
     }

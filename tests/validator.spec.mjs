@@ -88,6 +88,116 @@ test.describe('page', () => {
     });
 });
 
+test.describe('language selection', () => {
+    test.use({ locale: 'de-AT' });
+
+    test('detects German, remembers an explicit choice and localizes accessible names', async ({ page }) => {
+        await expect(page).toHaveTitle('Validator für metrologisches CBOR');
+        await expect(page.locator('html')).toHaveAttribute('lang', 'de');
+        const language = page.getByRole('combobox', { name: 'Sprache' });
+        await expect(language).toHaveValue('de');
+        await expect(status(page)).toContainText('Warten auf Eingabe');
+        await expect(input(page)).toHaveAttribute('placeholder', /hexadezimal einfügen/);
+        await page.getByRole('button', { name: 'COSE mit Zertifikat' }).click();
+        await expect(status(page)).toContainText('Vertrauen nicht bestätigt');
+        await expect(page.locator('#sigList')).toContainText('Zertifikatskette nicht geprüft');
+        await expect(page.getByRole('button', { name: 'Alle CBOR-Bytes hexadezimal kopieren' })).toBeVisible();
+        await language.selectOption('en');
+        await expect(status(page)).toContainText('trust not established');
+        await page.reload();
+        await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+        await expect(page.getByRole('combobox', { name: 'Language' })).toHaveValue('en');
+        await expect(input(page)).toHaveValue('');
+        await expect(status(page)).toContainText('Waiting for input');
+    });
+
+    test('keeps the original document, key, selection and English report across language changes', async ({ page }) => {
+        await page.setViewportSize({ width: 375, height: 812 });
+        await page.getByRole('button', { name: 'COSE mit Gegensignatur' }).click();
+        await expect(status(page)).toContainText('2 Signaturen bestätigt');
+        await expect(signatures(page).nth(1)).toContainText('Gegensignatur');
+        await expect(page.locator('#tree')).toContainText('Nutzdaten');
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+        const key = await verifyKey(page).inputValue();
+        const original = await input(page).inputValue();
+        const report = await download(page, 'exportReport');
+        expect(JSON.parse(report.data).verdict.message).toContain('2 signatures verified');
+        await page.locator('[data-byte="2"]').click();
+        await expect(page.locator('#selection')).toContainText('Byte 2 · ausgewählter Bereich');
+        await page.locator('#language').selectOption('en');
+        await expect(status(page)).toContainText('2 signatures verified');
+        await expect(page.locator('#selection')).toContainText('Byte 2 · selected range');
+        await expect(page.locator('[data-byte="2"]')).toHaveClass(/selected/);
+        await expect(input(page)).toHaveValue(original);
+        await expect(verifyKey(page)).toHaveValue(key);
+        expect((await download(page, 'exportReport')).data.equals(report.data)).toBe(true);
+    });
+
+    test('translates diagnostics and byte navigation without changing codes or offsets', async ({ page }) => {
+        await input(page).fill('18');
+        await expect(status(page)).toContainText('Ungültiges CBOR');
+        await page.getByRole('button', { name: 'Zum Ende (Byte 1)' }).click();
+        await expect(page.locator('#byteEnd')).toHaveText('Eingabeende bei Byte 1 · ERR_CBOR_UNEXPECTED_END');
+        await page.locator('#language').selectOption('en');
+        await expect(status(page)).toContainText('Invalid CBOR');
+        await expect(page.locator('#byteEnd')).toHaveText('End of input at byte 1 · ERR_CBOR_UNEXPECTED_END');
+        await page.locator('#language').selectOption('de');
+        await input(page).fill('1817');
+        await expect(status(page)).toContainText('keine deterministische Kodierung');
+        await expect(page.locator('#compareStatus')).toContainText('Erster Unterschied bei Byte 0');
+        await expect(page.locator('[data-byte="0"]')).toHaveAccessibleName(/Warnung, ERR_CBOR_NON_PREFERRED/);
+        const audit = await new AxeBuilder({ page })
+            .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+            .analyze();
+        expect(audit.violations.map((violation) => violation.id)).toEqual([]);
+        await input(page).fill('D9ACDC820100');
+        await expect(status(page)).toContainText('Die Einheitenkennung 0 ist reserviert');
+        await expect(page.locator('#readingChips')).toContainText('reserviert');
+        await input(page).fill('FFF');
+        await expect(status(page)).toContainText('ungerade Anzahl');
+    });
+
+    test('updates binary file details and collapsed tree nodes without losing an import', async ({ page }) => {
+        const buffer = Buffer.from('9833' + '8100'.repeat(51), 'hex');
+        await page.locator('#binaryFile').setInputFiles({ name: 'Copy.cbor', mimeType: 'application/cbor', buffer });
+        await expect(page.locator('#dropHint')).toHaveText('Copy.cbor · 104 Byte · binäres CBOR');
+        const root = page.locator('#tree > details');
+        await expect(root.locator('> summary')).toContainText('51 Elemente');
+        await page.locator('#language').selectOption('en');
+        await expect(page.locator('#dropHint')).toHaveText('Copy.cbor · 104 bytes · binary CBOR');
+        await root.locator('> summary').click();
+        await expect(root.locator('.children summary').first()).toContainText('1 item');
+        await page.locator('#language').selectOption('de');
+        await expect(root.locator('.children summary').first()).toContainText('1 Element');
+        expect((await download(page, 'downloadCbor')).data.equals(buffer)).toBe(true);
+    });
+
+    test('keeps JSON, user text and metrological notation intact when storage is disabled', async ({ page }) => {
+        await page.addInitScript(() => {
+            Object.defineProperty(window, 'localStorage', {
+                get() {
+                    throw new Error('Storage disabled');
+                },
+            });
+        });
+        await page.reload();
+        await page.locator('#modeEncode').click();
+        await expect(input(page)).toHaveAccessibleName('JSON-Eingabe');
+        await input(page).fill('{');
+        await expect(status(page)).toContainText('Ungültiges JSON');
+        const json = '{"value":"5.0 mA","user":"Copy"}';
+        await input(page).fill(json);
+        await expect(status(page)).toContainText('1 Messwert in Tag 44252 umgewandelt');
+        await expect(readingTexts(page)).toHaveText(['5.0 mA']);
+        const hex = await shownHex(page);
+        await page.locator('#language').selectOption('en');
+        await expect(status(page)).toContainText('1 reading converted');
+        await expect(input(page)).toHaveValue(json);
+        await expect(page.locator('#tree')).toContainText('"Copy"');
+        expect(await shownHex(page)).toBe(hex);
+    });
+});
+
 test.describe('CBOR → JSON', () => {
     test('decodes 5.0 mA from the README', async ({ page }) => {
         await input(page).fill('D9ACDC 83 C482201832 04 22');

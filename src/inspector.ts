@@ -2,6 +2,8 @@ import { bytesToHex } from '@vanaheimr/metrological-cbor';
 import { containsByte, rangeLabel } from './offsets.ts';
 import type { ByteRange } from './offsets.ts';
 import type { Comparison, Diagnostic } from './model.ts';
+import { msg, byteCount } from './i18n.ts';
+import { setText, refreshLanguage } from './language.ts';
 import { $ } from './dom.ts';
 
 const ranges = new WeakMap<HTMLElement, ByteRange>();
@@ -43,10 +45,27 @@ export function inspectBytes(bytes: Uint8Array, comparison: Comparison | null, d
         if (index !== null && problems.get(index)?.severity !== 'error') problems.set(index, diagnostic);
     }
     const eof = problems.get(bytes.length);
-    endMarker.textContent = eof ? `End of input at byte ${bytes.length} · ${eof.code}` : '';
-    $('byteHint').textContent = comparison
-        ? 'Offsets start at 0. Select a byte or a row in Structure. Arrow keys move the selection.'
-        : 'Offsets start at 0. Arrow keys move the selection. Decoding stopped before the structure could be shown.';
+    setText(
+        endMarker,
+        eof
+            ? msg(
+                  `End of input at byte ${bytes.length} · ${eof.code}`,
+                  `Eingabeende bei Byte ${bytes.length} · ${eof.code}`
+              )
+            : ''
+    );
+    setText(
+        $('byteHint'),
+        comparison
+            ? msg(
+                  'Offsets start at 0. Select a byte or a row in Structure. Arrow keys move the selection.',
+                  'Die Zählung beginnt bei 0. Wählen Sie ein Byte oder eine Zeile in der Struktur. Mit den Pfeiltasten ändern Sie die Auswahl.'
+              )
+            : msg(
+                  'Offsets start at 0. Arrow keys move the selection. Decoding stopped before the structure could be shown.',
+                  'Die Zählung beginnt bei 0. Die Pfeiltasten ändern die Auswahl. Die Dekodierung wurde vor der Strukturanzeige abgebrochen.'
+              )
+    );
     const rows = [...tree.querySelectorAll<HTMLElement>('[data-start]')];
     const nodes = rows.filter((row) => !row.matches('.key'));
     // Keep the byte index, but leave large, initially collapsed lists out
@@ -56,6 +75,7 @@ export function inspectBytes(bytes: Uint8Array, comparison: Comparison | null, d
     function expand(details: HTMLDetailsElement) {
         const content = deferred.get(details);
         if (content) {
+            refreshLanguage(content);
             details.append(content);
             deferred.delete(details);
         }
@@ -81,11 +101,17 @@ export function inspectBytes(bytes: Uint8Array, comparison: Comparison | null, d
         offset = 0,
         pageStart = -1;
     if (tabRow) tabRow.tabIndex = 0;
-    $('hexMeta').textContent = bytes.length + ' bytes';
+    setText($('hexMeta'), byteCount(bytes.length));
     $('differences').hidden = identical;
-    $('compareStatus').textContent = identical
-        ? 'Identical to the original bytes.'
-        : `First difference at byte ${firstDifference}. Original ${bytes.length} bytes · deterministic ${deterministic.length} bytes.`;
+    setText(
+        $('compareStatus'),
+        identical
+            ? msg('Identical to the original bytes.', 'Identisch mit den ursprünglichen Bytes.')
+            : msg(
+                  `First difference at byte ${firstDifference}. Original ${bytes.length} bytes · deterministic ${deterministic.length} bytes.`,
+                  `Erster Unterschied bei Byte ${firstDifference}. Original ${bytes.length} Byte · deterministisch ${deterministic.length} Byte.`
+              )
+    );
     $('canonicalHex').textContent = identical
         ? ''
         : bytesToHex(deterministic)
@@ -104,9 +130,16 @@ export function inspectBytes(bytes: Uint8Array, comparison: Comparison | null, d
             button.dataset.byte = String(i);
             button.textContent = bytes[i].toString(16).padStart(2, '0').toUpperCase();
             const problem = problems.get(i);
-            button.setAttribute(
-                'aria-label',
-                `Byte ${i}, ${button.textContent}` + (problem ? `, ${problem.severity}, ${problem.code}` : '')
+            const label = `Byte ${i}, ${button.textContent}`;
+            setText(
+                button,
+                problem
+                    ? msg(
+                          `${label}, ${problem.severity}, ${problem.code}`,
+                          `${label}, ${problem.severity === 'error' ? 'Fehler' : 'Warnung'}, ${problem.code}`
+                      )
+                    : label,
+                'aria-label'
             );
             if (bytes[i] !== deterministic[i]) button.classList.add('different');
             if (problem) {
@@ -141,8 +174,14 @@ export function inspectBytes(bytes: Uint8Array, comparison: Comparison | null, d
             cell.tabIndex = pos === index ? 0 : -1;
         }
         const code = problems.get(index)?.code;
-        $('selection').textContent =
-            `Byte ${index}` + (row ? ` · selected range ${rangeLabel(range)}` : '') + (code ? ` · ${code}` : '');
+        const suffix = code ? ` · ${code}` : '';
+        setText(
+            $('selection'),
+            msg(
+                `Byte ${index}` + (row ? ` · selected range ${rangeLabel(range)}` : '') + suffix,
+                `Byte ${index}` + (row ? ` · ausgewählter Bereich ${rangeLabel(range)}` : '') + suffix
+            )
+        );
     }
 
     function selectByte(index: number, focus = false) {
@@ -244,11 +283,14 @@ export function inspectBytes(bytes: Uint8Array, comparison: Comparison | null, d
             cell.classList.remove('selected');
             cell.tabIndex = Number(cell.dataset.byte) === last ? 0 : -1;
         }
-        $('selection').textContent = 'The decoder reached the end of the input.';
+        setText(
+            $('selection'),
+            msg('The decoder reached the end of the input.', 'Der Dekoder hat das Ende der Eingabe erreicht.')
+        );
     }
     const initial = diagnostics[0]?.byteOffset;
     drawPage(0);
-    $('selection').textContent = 'No byte selected.';
+    setText($('selection'), msg('No byte selected.', 'Kein Byte ausgewählt.'));
     const first = dump.querySelector('button');
     if (first) first.tabIndex = 0;
     // Keep keyboard focus in the editor until the user explicitly follows a diagnostic.

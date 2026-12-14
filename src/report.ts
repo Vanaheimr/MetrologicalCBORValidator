@@ -1,3 +1,4 @@
+import { msg, signatureCount } from './i18n.ts';
 import type { Mode, Signature, ValidationResponse } from './model.ts';
 
 export interface ReportContext {
@@ -35,7 +36,7 @@ export function validationReport(context: ReportContext, result: ValidationRespo
     const { comparison, bytes, strict, verdict, readings, signatures, verification } = result;
     return {
         ...common,
-        verdict,
+        verdict: { kind: verdict.kind, message: verdict.message.en, details: verdict.details },
         document: {
             bytes: bytes.length,
             strict,
@@ -43,11 +44,11 @@ export function validationReport(context: ReportContext, result: ValidationRespo
             deterministicBytes: comparison.deterministic.length,
             firstDifference: comparison.firstDifference,
             detachedPayloadBytes: signatures.some((s) => s.detached) ? context.detachedBytes : null,
-            keyError: verification.error,
+            keyError: verification.error?.en ?? null,
             readings: readings.map(({ path, ok, text, note }) => ({ path, ok, text, note: note ?? null })),
             signatures: signatures.map((s) => ({
                 path: s.path,
-                title: s.title,
+                title: s.title.en,
                 detached: !!s.detached,
                 status: isFailed(s)
                     ? 'failed'
@@ -57,7 +58,7 @@ export function validationReport(context: ReportContext, result: ValidationRespo
                         ? 'untrusted'
                         : 'unchecked',
                 trust: s.trust ?? null,
-                checks: s.lines,
+                checks: s.lines.map(({ kind, text }) => ({ kind, text: text.en })),
             })),
         },
     };
@@ -68,7 +69,7 @@ export function signatureSummary(signatures: Signature[], compact = false) {
     const trusted = signatures.filter((entry) => entry.trust === 'trusted').length;
     const unchecked = signatures.filter((entry) => entry.trust === 'unchecked' && !isFailed(entry)).length;
     const failures = signatures.filter(isFailed).length;
-    return [
+    const en = [
         verified && (compact ? `${verified} verified` : `${verified} signature${verified === 1 ? '' : 's'} verified`),
         trusted && `${trusted} trusted via supplied certificate`,
         unchecked && `${unchecked} valid for embedded certificate · trust not established`,
@@ -76,4 +77,13 @@ export function signatureSummary(signatures: Signature[], compact = false) {
     ]
         .filter(Boolean)
         .join(' · ');
+    const de = [
+        verified && (compact ? `${verified} bestätigt` : `${signatureCount(verified).de} bestätigt`),
+        trusted && `${trusted} über das angegebene Zertifikat vertrauenswürdig`,
+        unchecked && `${unchecked} für das eingebettete Zertifikat gültig · Vertrauen nicht bestätigt`,
+        failures && `${failures} fehlgeschlagen`,
+    ]
+        .filter(Boolean)
+        .join(' · ');
+    return msg(en, de);
 }

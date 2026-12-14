@@ -6,10 +6,11 @@
         <meta name="color-scheme" content="light dark" />
         <meta
             name="description"
+            data-de-content="CBOR-Dokumente mit Messwerten direkt im Browser dekodieren, prüfen und erstellen (Tag 44252, mCBOR)."
             content="Decode, inspect and build CBOR documents carrying metrological values — CBOR tag 44252 (mCBOR). Runs entirely in your browser."
         />
 
-        <title>Metrological CBOR Validator</title>
+        <title data-de="Validator für metrologisches CBOR">Metrological CBOR Validator</title>
 
         <link
             rel="icon"
@@ -22,22 +23,35 @@
     <body>
         <header class="site-header">
             <div class="wrap">
-                <h1>Metrological CBOR <span class="thin">Validator</span></h1>
+                <div class="headline">
+                    <h1>Metrological CBOR <span class="thin">Validator</span></h1>
+                    <label class="language"
+                        ><span data-de="Sprache">Language</span
+                        ><select id="language">
+                            <option lang="en" value="en">English</option>
+                            <option lang="de" value="de">Deutsch</option>
+                        </select></label
+                    >
+                </div>
                 <p class="tagline">
-                    Decode, inspect and build CBOR documents carrying measured physical quantities —
+                    <span data-de="CBOR-Dokumente mit Messwerten dekodieren, prüfen und erstellen —"
+                        >Decode, inspect and build CBOR documents carrying measured physical quantities —</span
+                    >
                     <a
                         href="https://github.com/OpenChargingTechnology/Whitepapers/tree/master/MetrologicalCBOR"
                         rel="noopener"
                         >Metrological&nbsp;CBOR</a
-                    >, CBOR&nbsp;tag&nbsp;<code>44252</code>. Everything runs locally in your browser; nothing is
-                    uploaded.
+                    >, <span data-de="CBOR-Tag">CBOR&nbsp;tag</span>&nbsp;<code>44252</code>.
+                    <span data-de="Alle Daten bleiben in Ihrem Browser."
+                        >Everything runs locally in your browser. Nothing is uploaded.</span
+                    >
                 </p>
             </div>
         </header>
 
         <main class="wrap">
             <section class="controls">
-                <div class="mode-switch" role="tablist" aria-label="Direction">
+                <div class="mode-switch" role="tablist" aria-label="Direction" data-de-aria-label="Umwandlungsrichtung">
                     <button
                         id="modeDecode"
                         type="button"
@@ -60,7 +74,7 @@
                     </button>
                 </div>
                 <div class="examples">
-                    <span class="examples-label">Examples:</span>
+                    <span class="examples-label" data-de="Beispiele">Examples:</span>
                     <span id="exampleButtons"></span>
                 </div>
             </section>
@@ -68,7 +82,7 @@
             <section id="editor" class="input-panel" role="tabpanel" aria-labelledby="modeDecode">
                 <div class="input-head">
                     <label id="inputLabel" for="input">CBOR input — hexadecimal or Base64</label>
-                    <button id="openFile" class="action" type="button">Open .cbor</button>
+                    <button id="openFile" class="action" type="button" data-de=".cbor öffnen">Open .cbor</button>
                     <input
                         type="file"
                         id="binaryFile"
@@ -77,10 +91,12 @@
                     />
                     <label id="readingsOption" class="option" hidden>
                         <input type="checkbox" id="detectReadings" checked />
-                        Convert reading&#8209;like strings to tag&nbsp;44252
+                        <span data-de="Messwerte in Textform in Tag 44252 umwandeln"
+                            >Convert reading&#8209;like strings to tag&nbsp;44252</span
+                        >
                     </label>
-                    <button id="cancelRun" type="button" class="ghost" hidden>Cancel</button>
-                    <button id="clearInput" type="button" class="ghost">Clear</button>
+                    <button id="cancelRun" type="button" class="ghost" hidden data-de="Abbrechen">Cancel</button>
+                    <button id="clearInput" type="button" class="ghost" data-de="Leeren">Clear</button>
                 </div>
                 <textarea
                     id="input"
@@ -91,40 +107,55 @@
                 ></textarea>
                 <p class="input-note" id="dropHint">Drop a binary CBOR file here or use Open .cbor.</p>
                 <p id="encodeNote" class="input-note" hidden>
-                    JSON numbers accept up to 1,000 mantissa digits, including zeros added by a positive exponent. Under
+                    <span
+                        data-de="JSON-Zahlen dürfen bis zu 1.000 Mantissenziffern enthalten, einschließlich der Nullen, die ein positiver Exponent hinzufügt. Gemäß"
+                        >JSON numbers accept up to 1,000 mantissa digits, including zeros added by a positive exponent.
+                        Under</span
+                    >
                     <a
                         href="https://github.com/OpenChargingTechnology/Whitepapers/tree/master/MetrologicalCBOR"
                         rel="noopener"
                         >metrological-text.md</a
-                    >&nbsp;§3.2, integers stay exact and fractional numbers use decimal fractions
-                    (CBOR&nbsp;tag&nbsp;4). Duplicate keys are rejected.
+                    >&nbsp;<span
+                        data-de="§3.2 bleiben ganze Zahlen exakt. Zahlen mit Nachkommastellen werden als Dezimalbrüche kodiert (CBOR-Tag 4). Doppelte Schlüssel sind unzulässig."
+                        >§3.2, integers stay exact and fractional numbers use decimal fractions (CBOR&nbsp;tag&nbsp;4).
+                        Duplicate keys are rejected.</span
+                    >
                 </p>
                 <details class="limits">
-                    <summary>Processing limits</summary>
+                    <summary data-de="Verarbeitungsgrenzen">Processing limits</summary>
                     <div>
                         <label
-                            >Input size (KiB) <input id="maxKiB" type="number" min="1" max="1024" value="512" required
+                            ><span data-de="Eingabegröße (KiB)">Input size (KiB)</span>
+                            <input id="maxKiB" type="number" min="1" max="1024" value="512" required
                         /></label>
                         <label
-                            >Nesting depth <input id="maxDepth" type="number" min="1" max="64" value="32" required
+                            ><span data-de="Verschachtelungstiefe">Nesting depth</span>
+                            <input id="maxDepth" type="number" min="1" max="64" value="32" required
                         /></label>
                     </div>
-                    <p>
+                    <p
+                        data-de="Maximal 1024 KiB UTF-8-Text und 64 Ebenen einschließlich eingebetteter CBOR-Daten. Pro Prüfung sind 10.000 Datenelemente und 10 Sekunden zulässig."
+                    >
                         Up to 1024 KiB of UTF-8 input text and 64 levels, including embedded CBOR. Each run allows
                         10,000 data items and 10 seconds of processing.
                     </p>
                 </details>
                 <div id="status" class="status idle" role="status">Waiting for input …</div>
                 <div class="actions">
-                    <button id="downloadCbor" class="action" type="button" hidden>Download .cbor</button>
-                    <button id="exportReport" class="action" type="button" hidden>Export report (JSON)</button>
+                    <button id="downloadCbor" class="action" type="button" hidden data-de=".cbor herunterladen">
+                        Download .cbor
+                    </button>
+                    <button id="exportReport" class="action" type="button" hidden data-de="Bericht exportieren (JSON)">
+                        Export report (JSON)
+                    </button>
                 </div>
             </section>
 
             <section id="results" hidden>
                 <div class="panel" id="readingsPanel" hidden>
                     <div class="panel-head">
-                        <h2>Metrological readings</h2>
+                        <h2 data-de="Messwerte">Metrological readings</h2>
                         <span class="panel-meta" id="readingsMeta"></span>
                     </div>
                     <div id="readingChips" class="chips"></div>
@@ -132,21 +163,33 @@
 
                 <div class="panel" id="sigPanel" hidden>
                     <div class="panel-head">
-                        <h2>Signatures</h2>
+                        <h2 data-de="Signaturen">Signatures</h2>
                         <span class="panel-meta" id="sigMeta"></span>
                     </div>
                     <div class="sig-key">
                         <div id="detached" hidden>
-                            <label for="payloadFile"
+                            <label
+                                for="payloadFile"
+                                data-de="Externe Nutzdaten · Originaldatei für alle Signaturen mit separaten Nutzdaten"
                                 >Detached payload · original binary file for all detached signatures</label
                             >
                             <input type="file" id="payloadFile" />
-                            <button class="action" type="button" id="removePayload" hidden>Remove payload</button>
+                            <button
+                                class="action"
+                                type="button"
+                                id="removePayload"
+                                hidden
+                                data-de="Nutzdaten entfernen"
+                            >
+                                Remove payload
+                            </button>
                             <div id="payloadStatus" role="status"></div>
                         </div>
                         <label for="verifyKey">
-                            Verification keys
-                            <span class="unit-note"
+                            <span data-de="Prüfschlüssel">Verification keys</span>
+                            <span
+                                class="unit-note"
+                                data-de="— COSE_Key oder X.509-Zertifikat (PEM oder DER als Hexadezimaltext oder Base64). Geben Sie je Zeile einen Schlüssel an, etwa für Signatur und Gegensignatur. Bei Nachrichten mit Zertifikatskette dient ein Zertifikat auch als Vertrauensanker."
                                 >— a COSE_Key, or an X.509 certificate (PEM, or DER as hexadecimal or Base64); several
                                 one per line, such as a signer's and a countersigner's. A certificate also serves as the
                                 trust anchor for messages that carry a chain.</span
@@ -158,6 +201,7 @@
                             spellcheck="false"
                             autocomplete="off"
                             autocapitalize="off"
+                            data-de-placeholder="Optional — eingebettete Zertifikate (x5chain) werden auch ohne diese Eingabe zur Signaturprüfung verwendet"
                             placeholder="Optional — messages that carry their certificate (x5chain) are checked against it either way"
                         ></textarea>
                         <div id="keyStatus" class="key-status"></div>
@@ -168,42 +212,74 @@
                 <div class="columns">
                     <div class="panel" id="treePanel">
                         <div class="panel-head">
-                            <h2>Structure</h2>
+                            <h2 data-de="Struktur">Structure</h2>
                             <span class="panel-meta" id="treeMeta"></span>
                         </div>
-                        <div id="tree" class="tree" aria-label="CBOR structure" role="group"></div>
+                        <div
+                            id="tree"
+                            class="tree"
+                            aria-label="CBOR structure"
+                            data-de-aria-label="CBOR-Struktur"
+                            role="group"
+                        ></div>
                     </div>
                     <div class="panel" id="hexPanel">
                         <div class="panel-head">
-                            <h2>CBOR bytes</h2>
+                            <h2 data-de="CBOR-Bytes">CBOR bytes</h2>
                             <span class="panel-meta" id="hexMeta"></span>
-                            <button type="button" class="copy" data-copy="hex" aria-label="Copy all CBOR bytes as hex">
+                            <button
+                                type="button"
+                                class="copy"
+                                data-copy="hex"
+                                aria-label="Copy all CBOR bytes as hex"
+                                data-de-aria-label="Alle CBOR-Bytes hexadezimal kopieren"
+                                data-de="Kopieren"
+                            >
                                 Copy
                             </button>
                         </div>
                         <div class="byte-tools">
-                            <button type="button" id="prevBytes" class="action">Previous</button>
+                            <button type="button" id="prevBytes" class="action" data-de="Zurück">Previous</button>
                             <span id="bytePage"></span>
-                            <button type="button" id="nextBytes" class="action">Next</button>
+                            <button type="button" id="nextBytes" class="action" data-de="Weiter">Next</button>
                         </div>
-                        <div id="hexOut" class="hexdump" role="group" aria-label="Hexadecimal bytes"></div>
+                        <div
+                            id="hexOut"
+                            class="hexdump"
+                            role="group"
+                            aria-label="Hexadecimal bytes"
+                            data-de-aria-label="Hexadezimale Bytes"
+                        ></div>
                         <div id="byteEnd" class="byte-note" tabindex="-1" hidden></div>
                         <p class="byte-note" id="selection" role="status"></p>
                         <p class="byte-note" id="byteHint">
                             Offsets start at 0. Select a byte or a row in Structure. Arrow keys move the selection.
                         </p>
                         <div id="comparison">
-                            <h3>Deterministic encoding</h3>
+                            <h3 data-de="Deterministische Kodierung">Deterministic encoding</h3>
                             <p id="compareStatus"></p>
                             <div id="differences" hidden>
-                                <button type="button" id="firstDiff" class="action">Show first difference</button>
-                                <button type="button" id="saveCanonical" class="action">
+                                <button
+                                    type="button"
+                                    id="firstDiff"
+                                    class="action"
+                                    data-de="Ersten Unterschied anzeigen"
+                                >
+                                    Show first difference
+                                </button>
+                                <button
+                                    type="button"
+                                    id="saveCanonical"
+                                    class="action"
+                                    data-de="Deterministische .cbor herunterladen"
+                                >
                                     Download deterministic .cbor
                                 </button>
                                 <pre
                                     id="canonicalHex"
                                     tabindex="0"
                                     aria-label="Deterministic hexadecimal encoding"
+                                    data-de-aria-label="Deterministische Hexadezimalkodierung"
                                 ></pre>
                             </div>
                         </div>
@@ -213,18 +289,33 @@
                     <div class="panel-head">
                         <h2>JSON</h2>
                         <span class="panel-meta" id="jsonMeta"></span>
-                        <button type="button" class="copy" data-copy="json">Copy</button>
+                        <button type="button" class="copy" data-copy="json" data-de="Kopieren">Copy</button>
                     </div>
                     <p id="jsonNote" class="panel-note" hidden></p>
-                    <pre id="jsonOut" class="json" tabindex="0" aria-label="JSON output"></pre>
+                    <pre
+                        id="jsonOut"
+                        class="json"
+                        tabindex="0"
+                        aria-label="JSON output"
+                        data-de-aria-label="JSON-Ausgabe"
+                    ></pre>
                 </div>
 
                 <div class="panel" id="diagPanel">
                     <div class="panel-head">
-                        <h2>Diagnostic notation <span class="unit-note">(RFC&nbsp;8949&nbsp;§8)</span></h2>
-                        <button type="button" class="copy" data-copy="diag">Copy</button>
+                        <h2>
+                            <span data-de="Diagnosenotation">Diagnostic notation</span>
+                            <span class="unit-note">(RFC&nbsp;8949&nbsp;§8)</span>
+                        </h2>
+                        <button type="button" class="copy" data-copy="diag" data-de="Kopieren">Copy</button>
                     </div>
-                    <pre id="diagOut" class="diag" tabindex="0" aria-label="Diagnostic notation"></pre>
+                    <pre
+                        id="diagOut"
+                        class="diag"
+                        tabindex="0"
+                        aria-label="Diagnostic notation"
+                        data-de-aria-label="Diagnosenotation"
+                    ></pre>
                 </div>
             </section>
         </main>
@@ -232,12 +323,12 @@
         <footer class="site-footer">
             <div class="wrap">
                 <p>
-                    Built on
+                    <span data-de="Basiert auf">Built on</span>
                     <a href="https://www.npmjs.com/package/@vanaheimr/metrological-cbor" rel="noopener"
                         >@vanaheimr/metrological&#8209;cbor</a
                     >
                     <span id="mcborVersion"></span>
-                    and
+                    <span data-de="und">and</span>
                     <a href="https://www.npmjs.com/package/@vanaheimr/cose" rel="noopener">@vanaheimr/cose</a>
                     <span id="coseVersion"></span>.
                 </p>
@@ -245,10 +336,14 @@
                     <a
                         href="https://github.com/OpenChargingTechnology/Whitepapers/tree/master/MetrologicalCBOR"
                         rel="noopener"
+                        data-de="Spezifikation"
                         >Specification</a
                     >
-                    · <a href="https://www.iana.org/assignments/cbor-tags" rel="noopener">IANA CBOR tag 44252</a> ·
-                    <a href="https://www.rfc-editor.org/rfc/rfc8949" rel="noopener">RFC 8949 (CBOR)</a> ·
+                    ·
+                    <a href="https://www.iana.org/assignments/cbor-tags" rel="noopener" data-de="IANA CBOR-Tag 44252"
+                        >IANA CBOR tag 44252</a
+                    >
+                    · <a href="https://www.rfc-editor.org/rfc/rfc8949" rel="noopener">RFC 8949 (CBOR)</a> ·
                     <a href="https://www.rfc-editor.org/rfc/rfc9052" rel="noopener">RFC 9052 (COSE)</a>
                 </p>
             </div>

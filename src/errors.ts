@@ -1,3 +1,4 @@
+import type { Message } from './i18n.ts';
 import { CborError, McborError } from '@vanaheimr/metrological-cbor';
 import type { Diagnostic, ValidationError } from './model.ts';
 
@@ -41,6 +42,12 @@ export function decoderIssue(error: unknown, bytes: Uint8Array, strictWarning = 
     return result;
 }
 
-export function failure(diagnostic: Diagnostic, message = diagnostic.message, bytes?: Uint8Array): ValidationError {
-    return { error: message, details: diagnosticDetails(diagnostic), diagnostics: [diagnostic], bytes };
+export function failure(diagnostic: Diagnostic, message: Message, bytes?: Uint8Array): ValidationError {
+    return {
+        error: message.en,
+        errorDe: message.de,
+        details: diagnosticDetails(diagnostic),
+        diagnostics: [diagnostic],
+        bytes,
+    };
 }
