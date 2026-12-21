@@ -4,7 +4,7 @@ import { CborError, decode } from '@vanaheimr/metrological-cbor';
 
 const MAX_ITEMS = 10_000;
 
-const MAX_OUTPUT = 2 * 1024 * 1024;
+export const MAX_OUTPUT = 2 * 1024 * 1024;
 
 export class LimitError extends LocalizedError {}
 

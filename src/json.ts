@@ -1,5 +1,5 @@
-import { mcborToJson, mcborToJsonText, parseMetrologicalValue } from '@vanaheimr/metrological-cbor';
-import { checkOutput } from './limits.ts';
+import { McborError, mcborToJson, mcborToJsonText, parseMetrologicalValue } from '@vanaheimr/metrological-cbor';
+import { checkOutput, MAX_OUTPUT } from './limits.ts';
 import { jsonTag } from './conversion.ts';
 import type { CborValue, ToJsonOptions } from '@vanaheimr/metrological-cbor';
 import type { JsonDisplay } from './model.ts';
@@ -93,6 +93,7 @@ function prettyJson(text: string) {
 }
 
 const toJsonOptions: ToJsonOptions = {
+    maxOutputLength: MAX_OUTPUT,
     bytes: 'hex',
     bigIntegers: 'string',
     mapKeys: 'stringify',
@@ -114,11 +115,14 @@ export function prepareJson(value: CborValue): JsonDisplay {
     let text;
     let note = '';
     try {
-        text = mcborToJsonText(value);
+        text = mcborToJsonText(value, { maxOutputLength: MAX_OUTPUT });
     } catch (specError) {
+        // A limit applies to both representations. Never retry a failed budget.
+        if (specError instanceof McborError && specError.code === 'ERR_JSON_LIMIT_EXCEEDED') throw specError;
         try {
             text = JSON.stringify(mcborToJson(value, toJsonOptions)) ?? '';
         } catch (error) {
+            if (error instanceof McborError && error.code === 'ERR_JSON_LIMIT_EXCEEDED') throw error;
             return { plain: '', error: `No JSON representation: ${errorMessage(error)}` };
         }
         const reason = errorMessage(specError).replace(/\s*(?:Pass|Set) [a-zA-Z]+ [^.]*\./g, '');

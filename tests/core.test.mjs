@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decode, hexToBytes, bytesToHex } from '@vanaheimr/metrological-cbor';
+import { CborError, decode, hexToBytes, bytesToHex } from '@vanaheimr/metrological-cbor';
+import { CborError as CoseCborError } from '@vanaheimr/cose';
+import { prepareJson } from '../src/json.ts';
 import { parseBinaryInput, compareEncoding, formatScaled, jsonTag, validateFileSize } from '../src/conversion.ts';
 import { rangeLabel, locateBytes, containsByte } from '../src/offsets.ts';
 import { inspectDocument, decoderLimits, checkOutput, LimitError } from '../src/limits.ts';
@@ -70,12 +72,12 @@ test('worker keeps local offsets out of embedded limit errors and rejects oversi
 });
 
 test('diagnostics distinguish the first byte, EOF and errors outside CBOR', () => {
-    for (const [text, source, code, location, byteOffset] of [
-        ['FF', 'cbor', 'ERR_CBOR_MALFORMED', 'byte', 0],
-        ['18', 'cbor', 'ERR_CBOR_UNEXPECTED_END', 'end', 1],
-        ['1817', 'encoding', 'ERR_CBOR_NON_PREFERRED', 'byte', 0],
-        ['FFF', 'input', 'ERR_INPUT_ENCODING', null, null],
-        ['{', 'json', 'ERR_JSON_TYPE', null, null],
+    for (const [text, source, code, location, byteOffset, clause] of [
+        ['FF', 'cbor', 'ERR_CBOR_MALFORMED', 'byte', 0, '5.1'],
+        ['18', 'cbor', 'ERR_CBOR_UNEXPECTED_END', 'end', 1, '5.1'],
+        ['1817', 'encoding', 'ERR_CBOR_NON_PREFERRED', 'byte', 0, '4.2.1'],
+        ['FFF', 'input', 'ERR_INPUT_ENCODING', null, null, null],
+        ['{', 'json', 'ERR_JSON_TYPE', null, null, '3.2'],
     ]) {
         const result = handleRequest({ ...request, text, mode: source === 'json' ? 'encode' : 'decode' });
         const [diagnostic] = result.diagnostics;
@@ -86,7 +88,7 @@ test('diagnostics distinguish the first byte, EOF and errors outside CBOR', () =
             byteOffset,
             path: null,
             severity: source === 'encoding' ? 'warning' : 'error',
-            clause: source === 'encoding' ? '4.2.1' : source === 'cbor' ? '5.1' : null,
+            clause,
             message: diagnostic.message,
         });
         assert.ok(diagnostic.message.length);
@@ -172,6 +174,34 @@ test('map keys and UTF-8 length use byte positions', () => {
     assert.equal(rangeLabel(ranges.get(key)), '1–3');
     assert.equal(rangeLabel(ranges.get(entry)), '4–5');
 });
+test('a leading U+FEFF distinguishes map keys in JSON, byte ranges and the deterministic comparison', () => {
+    const result = handleRequest({ ...request, text: 'A261610164EFBBBF6102' });
+    assert.equal(result.verdict.kind, 'ok');
+    assert.deepEqual(JSON.parse(result.json.plain), { a: 1, '\uFEFFa': 2 });
+    const [key] = result.value.entries[1];
+    assert.equal(rangeLabel(result.locations.get(key)), '4–8');
+    assert.equal(result.comparison.identical, true);
+});
+
+test('COSE and the validator share the CBOR error class', () => {
+    assert.equal(CoseCborError, CborError);
+});
+
+test('extended JSON also limits the combined length of formatted readings', () => {
+    // A byte string selects extended JSON, followed by 210 readings of 1e-10000 A.
+    const tree = decode(hexToBytes('98D340' + 'D9ACDC82C48239270F0104'.repeat(210)));
+    assert.throws(() => prepareJson(tree), { code: 'ERR_JSON_LIMIT_EXCEEDED' });
+});
+
+test('JSON expansion stops at the viewer budget without retrying as extended JSON', () => {
+    // Each decimal fraction denotes 1 followed by 65,535 zeros.
+    const result = handleRequest({ ...request, text: '9820' + 'C48219FFFF01'.repeat(32) });
+    assert.match(result.error, /Processing limit exceeded/);
+    assert.equal(result.diagnostics[0].source, 'limit');
+    assert.equal(result.diagnostics[0].code, 'ERR_JSON_LIMIT_EXCEEDED');
+    assert.match(result.errorDe, /JSON-Ausgabe/);
+});
+
 test('limits enforce file size, output size and cumulative nesting', () => {
     validateFileSize(1024, 1);
     assert.throws(() => validateFileSize(1025, 1), /exceeds/);

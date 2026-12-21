@@ -25,7 +25,12 @@
   "license": "Apache-2.0",
   "dependencies": {
     "@vanaheimr/cose": "^0.17.0",
-    "@vanaheimr/metrological-cbor": "^0.13.0"
+    "@vanaheimr/metrological-cbor": "^0.14.0"
+  },
+  "overrides": {
+    "@vanaheimr/cose": {
+      "@vanaheimr/metrological-cbor@^0.13.0": "$@vanaheimr/metrological-cbor"
+    }
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",

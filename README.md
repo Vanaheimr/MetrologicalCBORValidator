@@ -178,7 +178,9 @@ shares the depth and item budgets of its parent.
 Each run permits 10,000 data items, 1,000 readings, 256 signatures and
 64 KiB of verification keys. Embedded byte strings decoded as CBOR have
 a combined 2 MiB budget. Generated text and markup are each limited to
-2,097,152 characters. The structure panel displays up to 4,000 items and
+2,097,152 characters. The codec also applies this budget during JSON
+conversion. A limit error stops conversion before the extended JSON fallback.
+The structure panel displays up to 4,000 items and
 marks any truncation. The other panels still cover the whole document.
 
 Editing the input cancels the previous worker. You can also press **Cancel**
@@ -189,6 +191,10 @@ does not determine whether the document is valid.
 ## Building
 
 Use Node.js 24.11.0 or newer with npm.
+
+The npm override keeps the application and COSE 0.17.0 on one copy of
+`@vanaheimr/metrological-cbor`. Remove it when the installed COSE release
+accepts the same codec range. Check with `npm ls @vanaheimr/metrological-cbor`.
 
 ```
 npm ci
