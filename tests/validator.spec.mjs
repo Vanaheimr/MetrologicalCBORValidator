@@ -9,7 +9,7 @@
 import { test as base, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { createRequire } from 'node:module';
-import { generateKeyPairSync, randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomUUID, X509Certificate } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { rootCertificates } from 'node:tls';
@@ -603,7 +603,11 @@ test.describe('CBOR → JSON', () => {
 
     test('reports an unrelated trust anchor separately from a valid signature', async ({ page }) => {
         await page.getByRole('button', { name: 'COSE with certificate' }).click();
-        await verifyKey(page).fill(rootCertificates[0]);
+        // Node's root order varies. On 24.11.0 the first root uses an unsupported SHA-1 signature.
+        const unrelated = rootCertificates.find((pem) => new X509Certificate(pem).publicKey.asymmetricKeyType === 'ec');
+        expect(unrelated).toBeDefined();
+        await verifyKey(page).fill(unrelated);
+        await expect(page.locator('#keyStatus')).toContainText('Using the certificate');
         await expect(signatures(page)).toContainText('Signature valid for the embedded certificate');
         await expect(signatures(page)).toContainText('Certificate chain validation failed');
         await expect(signatures(page)).toContainText('Message not trusted');

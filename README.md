@@ -188,7 +188,7 @@ does not determine whether the document is valid.
 
 ## Building
 
-Use Node.js 22.15.0 or newer with npm.
+Use Node.js 24.11.0 or newer with npm.
 
 ```
 npm ci
@@ -284,8 +284,9 @@ or a result below any minimum fails the command.
 ### Continuous integration
 
 **CI** runs `npm run verify` on pushes to `master` and `main` and on pull
-requests with Node 22, 24 and 26 on Linux and Node 22 on Windows and macOS.
-The Linux job with Node 22 then runs `npm run coverage`. It publishes the
+requests with Node.js 24.11.0 and the latest 24.x and 26.x on Linux, plus
+the latest 24.x on Windows and macOS. The Linux job with Node.js 24.11.0
+then runs `npm run coverage`. It publishes the
 results in the job summary and keeps the `coverage` artifact for 14 days,
 even if a minimum is missed. The deployable files are available as a
 separate artifact after the checks pass.

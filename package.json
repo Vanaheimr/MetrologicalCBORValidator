@@ -4,7 +4,7 @@
   "description": "A static single-page validator for Metrological CBOR (CBOR tag 44252): decode CBOR to a parse tree and JSON, or build CBOR from JSON with reading-like strings converted to metrological values.",
   "private": true,
   "engines": {
-    "node": ">=22.15.0"
+    "node": ">=24.11.0"
   },
   "scripts": {
     "build": "npm run typecheck && webpack",

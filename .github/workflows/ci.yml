@@ -22,12 +22,12 @@ jobs:
       fail-fast: false
       matrix:
         os:   [ubuntu-latest]
-        node: ['22', '24', '26']
+        node: ['24.11.0', '24', '26']
         include:
           - os:   windows-latest
-            node: '22'
+            node: '24'
           - os:   macos-latest
-            node: '22'
+            node: '24'
 
     steps:
       - uses: actions/checkout@v7
@@ -51,7 +51,7 @@ jobs:
 
       - name: Measure coverage and enforce minimums
         id: coverage
-        if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '24.11.0'
         run: npm run coverage
 
       - name: Keep coverage reports including threshold failures
@@ -75,7 +75,7 @@ jobs:
       - name: Publish the deployable files
         # The three files a web server needs, from a run whose tests passed —
         # downloadable from the run page instead of being built by hand.
-        if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '24.11.0'
         uses: actions/upload-artifact@v7
         with:
           name: MetrologicalCBORValidator
