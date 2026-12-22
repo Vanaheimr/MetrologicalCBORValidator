@@ -24,8 +24,8 @@
   "author": "",
   "license": "Apache-2.0",
   "dependencies": {
-    "@vanaheimr/cose": "^0.18.0",
-    "@vanaheimr/metrological-cbor": "^0.14.0"
+    "@vanaheimr/cose": "^0.19.0",
+    "@vanaheimr/metrological-cbor": "^0.15.0"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
