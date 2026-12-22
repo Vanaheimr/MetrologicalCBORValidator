@@ -165,6 +165,11 @@ its own. Trust in one signature says nothing about the others. A chain in
 the header of the message body names no signer and is ignored. When signers
 have different issuers, supply one trusted certificate for each of them.
 
+A `crit` header may name `x5chain` or `x5t`. The page meets that demand
+without a trusted certificate too, because it reads the chain either way. A
+critical `x5t` also has to match the certificate. Otherwise the signature
+counts as invalid.
+
 ### Validating an exported report
 
 The [version 1 JSON Schema](schemas/validation-report-v1.schema.json) uses

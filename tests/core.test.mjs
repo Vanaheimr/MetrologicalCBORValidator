@@ -16,9 +16,13 @@ import {
     withTwoSigners,
     secondSigner,
     certificatePem,
+    meterKey,
+    otherThumbprint,
+    withCriticalCertificate,
+    signWithCriticalCertificate,
 } from './fixtures/unprotected-certificate.mjs';
 import { buildExamples } from '../src/examples.ts';
-import { CoseSign1 } from '@vanaheimr/cose';
+import { CoseSign1, label } from '@vanaheimr/cose';
 
 const request = {
     mode: 'decode',
@@ -220,6 +224,60 @@ test('each COSE_Sign signer is checked against the certificate chain it carries'
     assert.deepEqual(kinds(changed), [['error', 'ok', 'error'], ['error']]);
     assert.equal(changed.signatures[0].trust, 'failed');
     assert.equal(changed.verdict.kind, 'error');
+});
+
+test('a crit that names the certificate is met by reading it, with or without a trust anchor', () => {
+    const example = buildExamples().decode.find((entry) => entry.label.en === 'COSE with certificate');
+    const single = CoseSign1.parse(hexToBytes(example.value));
+    const anchor = certificatePem(single);
+    const key = bytesToHex(meterKey().toBytes());
+    const check = (message, keyText = '') =>
+        handleRequest({ ...request, text: bytesToHex(message.toBytes()), keyText });
+    const kinds = (result) => result.signatures[0].lines.map((line) => line.kind);
+
+    for (const message of [
+        withCriticalCertificate(single, ['x5Chain']),
+        withCriticalCertificate(single, ['x5T']),
+        withCriticalCertificate(single, ['x5Chain', 'x5T']),
+        signWithCriticalCertificate(single, 'signature'),
+    ]) {
+        const embedded = check(message);
+        assert.deepEqual(kinds(embedded), ['ok', 'idle', 'warn']);
+        assert.equal(embedded.signatures[0].trust, 'unchecked');
+        assert.equal(isVerified(embedded.signatures[0]), false);
+        assert.equal(embedded.verdict.kind, 'warn');
+
+        const withKey = check(message, key);
+        assert.deepEqual(kinds(withKey), ['ok', 'ok', 'idle', 'warn']);
+        assert.equal(withKey.signatures[0].trust, 'unchecked');
+
+        const trusted = check(message, anchor);
+        assert.deepEqual(kinds(trusted), ['ok', 'ok', 'ok']);
+        assert.equal(trusted.signatures[0].trust, 'trusted');
+        assert.equal(trusted.verdict.kind, 'ok');
+    }
+
+    // A critical thumbprint has to be compared, not just recognized.
+    for (const [thumbprint, reason] of [
+        [otherThumbprint(), /does not name the certificate/],
+        [label(1), /x5t|COSE_CertHash|thumbprint/i],
+    ]) {
+        const wrong = withCriticalCertificate(single, ['x5T'], thumbprint);
+        for (const keyText of ['', key, anchor]) {
+            const result = check(wrong, keyText);
+            assert.equal(result.verdict.kind, 'error');
+            assert.notEqual(result.signatures[0].trust, 'trusted');
+            assert.match(result.signatures[0].lines[0].text.en, reason);
+        }
+    }
+
+    // Nobody processes a chain in the body of a COSE_Sign, so a crit there is unmet.
+    for (const keyText of ['', key, anchor]) {
+        const result = check(signWithCriticalCertificate(single, 'body'), keyText);
+        assert.equal(result.verdict.kind, 'error');
+        assert.notEqual(result.signatures[0].trust, 'trusted');
+        assert.match(result.signatures[0].lines[0].text.en, /demands that 'x5chain' be understood/);
+    }
 });
 
 function inspect(hex) {

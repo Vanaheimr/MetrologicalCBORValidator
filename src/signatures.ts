@@ -1,10 +1,25 @@
 import { LocalizedError, msg, type Message } from './i18n.ts';
 import { bytesToHex } from '@vanaheimr/metrological-cbor';
-import { CoseSign1, CoseSign, CoseKey, X509Certificate } from '@vanaheimr/cose';
+import {
+    CoseSign1,
+    CoseSign,
+    CoseKey,
+    X509Certificate,
+    HeaderLabel,
+    label,
+    sameLabel,
+    verifyCriticalHeaderParameters,
+} from '@vanaheimr/cose';
 import { limit, LimitError } from './limits.ts';
 import { parseBinaryInput, base64ToBytes, printableBytes, boundedKeyText } from './conversion.ts';
 import type { CborValue } from '@vanaheimr/metrological-cbor';
-import type { Verification, VerifyOptions, CertificateChainVerifyOptions, CoseSignature } from '@vanaheimr/cose';
+import type {
+    Verification,
+    VerifyOptions,
+    CertificateChainVerifyOptions,
+    CoseCertificateChain,
+    CoseSignature,
+} from '@vanaheimr/cose';
 import type { Check, Signature, Embedded, Locations } from './model.ts';
 import { errorMessage, issue } from './errors.ts';
 import { walkContent, formatPath } from './content.ts';
@@ -178,7 +193,9 @@ interface Signer {
     shared: boolean;
     trusted: Message;
     untrusted: Message;
-    verify(key: CoseKey): Verification;
+    // `understood` are the header parameters processed here on behalf of a
+    // `crit` of this signer.
+    verify(key: CoseKey, understood?: readonly CborValue[]): Verification;
     verifyChain(anchors: X509Certificate[], options: CertificateChainVerifyOptions): Verification;
 }
 
@@ -197,9 +214,29 @@ function checkSign1(message: CoseSign1, path: string, supplied: SuppliedKeys, op
             'Die Nachricht ist über das angegebene Zertifikat vertrauenswürdig.'
         ),
         untrusted: msg('Message not trusted.', 'Die Nachricht ist nicht vertrauenswürdig.'),
-        verify: (key) => message.verify(key, options),
+        verify: (key, understood = []) => message.verify(key, { ...options, alsoUnderstood: understood }),
         verifyChain: (anchors, chainOptions) => message.verifyWithCertificateChain(anchors, chainOptions),
     });
+}
+
+const CERTIFICATE_LABELS = [label(HeaderLabel.x5Chain), label(HeaderLabel.x5T)];
+
+/**
+ * Verifies a signature whose chain has been read, whether or not that chain is
+ * trusted. Reading it is what a `crit` that names x5chain demands. One that
+ * names x5t demands more: the thumbprint has to match the certificate.
+ */
+function verifyBesideChain(signer: Signer, chain: CoseCertificateChain, key: CoseKey): Verification {
+    const { source } = signer;
+    if (source.protectedHeader.critical?.some((each) => sameLabel(each, label(HeaderLabel.x5T)))) {
+        try {
+            const named = source.certificateThumbprint?.matches(chain.endEntity);
+            if (named && !named.verified) return named;
+        } catch (error) {
+            return { verified: false, reason: errorMessage(error) };
+        }
+    }
+    return signer.verify(key, CERTIFICATE_LABELS);
 }
 
 /**
@@ -234,9 +271,10 @@ function checkSigner(entry: Signature, supplied: SuppliedKeys, options: VerifyOp
         return entry;
     }
 
+    const verify = (key: CoseKey) => (chain ? verifyBesideChain(signer, chain, key) : signer.verify(key));
     const anchors = supplied.keys.map((key) => key.anchor).filter((anchor) => anchor !== null);
     if (!chain || !anchors.length) {
-        const line = checkWithSuppliedKeys(supplied, signer.source.keyIdentifier, signer.verify);
+        const line = checkWithSuppliedKeys(supplied, signer.source.keyIdentifier, verify);
         // The certificate already says whose signature this is. With several
         // signers, a key that does not match it is most likely another one's.
         if (line?.kind === 'error' && chain && signer.shared)
@@ -262,7 +300,7 @@ function checkSigner(entry: Signature, supplied: SuppliedKeys, options: VerifyOp
     const at = new Date();
     const validation = anchors.length ? chain.validate(anchors, { at }) : null;
     const binding = validation?.verified ? signer.verifyChain(anchors, { at, ...options }) : null;
-    const signature = binding?.verified ? binding : signer.verify(chain.publicKey());
+    const signature = binding?.verified ? binding : verify(chain.publicKey());
     const certificate = chain.endEntity;
     entry.lines.push(
         signature.verified
@@ -479,7 +517,14 @@ function checkSign(message: CoseSign, path: string, supplied: SuppliedKeys, rema
                 'Die Signatur ist über das angegebene Zertifikat vertrauenswürdig.'
             ),
             untrusted: msg('Signature not trusted.', 'Die Signatur ist nicht vertrauenswürdig.'),
-            verify: (key) => message.verify(signature, key, options),
+            verify: (key, understood = []) => {
+                // The library applies `alsoUnderstood` to the message body too, but
+                // nobody processes a certificate that stands there.
+                const body = verifyCriticalHeaderParameters(message.protectedHeader, message.unprotectedHeader);
+                return body.verified
+                    ? message.verify(signature, key, { ...options, alsoUnderstood: understood })
+                    : body;
+            },
             verifyChain: (anchors, chainOptions) =>
                 message.verifyWithCertificateChain(signature, anchors, chainOptions),
         });
