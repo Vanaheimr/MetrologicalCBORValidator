@@ -17,6 +17,7 @@ import { bytesToHex, hexToBytes, jsonTextToMcbor } from '@vanaheimr/metrological
 import { CoseSign, CoseSign1, CoseKey, CoseCurves, CoseAlgorithms } from '@vanaheimr/cose';
 import { signedRecord, publicKeys } from './fixtures/signed-record.mjs';
 import { assertCurrentReport } from './report-schema.mjs';
+import { withUnprotectedChain, certificatePem } from './fixtures/unprotected-certificate.mjs';
 
 const require = createRequire(import.meta.url);
 
@@ -599,6 +600,35 @@ test.describe('CBOR → JSON', () => {
         await verifyKey(page).fill('');
         await expect(signatures(page)).toContainText('Certificate chain not checked');
         await expect(status(page)).toHaveClass(/\berror\b/);
+    });
+
+    test('warns when a trusted certificate is not integrity protected', async ({ page }) => {
+        await page.getByRole('button', { name: 'COSE with certificate' }).click();
+        const example = CoseSign1.parse(hexToBytes(await input(page).inputValue()));
+        await input(page).fill(bytesToHex(withUnprotectedChain(example).toBytes()));
+        await expect(signatures(page)).toContainText('Trust not established');
+        await expect(signatures(page)).not.toContainText('not integrity protected');
+
+        await verifyKey(page).fill(certificatePem(example));
+        await expect(signatures(page)).toContainText('Message trusted via the supplied certificate');
+        await expect(signatures(page)).toContainText(
+            'The certificate is not integrity protected: neither x5chain nor x5t is in the protected header.'
+        );
+        await expect(signatures(page)).toHaveClass(/\bsig-verified\b/);
+        await expect(status(page)).toHaveClass(/\bwarn\b/);
+        await expect(status(page)).toContainText(
+            '1 trusted via supplied certificate · 1 certificate not integrity protected'
+        );
+        const report = JSON.parse((await download(page, 'exportReport')).data);
+        expect(report.document.signatures[0]).toMatchObject({ status: 'verified', trust: 'trusted' });
+        expect(report.document.signatures[0].checks.at(-1)).toMatchObject({ kind: 'warn' });
+        expect(report.diagnostics).toContainEqual(
+            expect.objectContaining({ severity: 'warning', code: 'WARN_COSE_CERTIFICATE_UNPROTECTED', path: '$' })
+        );
+
+        await page.locator('#language').selectOption('de');
+        await expect(signatures(page)).toContainText('Das Zertifikat ist nicht integritätsgeschützt.');
+        await expect(status(page)).toContainText('1 Zertifikat ohne Integritätsschutz');
     });
 
     test('reports an unrelated trust anchor separately from a valid signature', async ({ page }) => {

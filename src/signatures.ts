@@ -8,6 +8,7 @@ import type { Verification, VerifyOptions, CoseSignature } from '@vanaheimr/cose
 import type { Check, Signature, Embedded, Locations } from './model.ts';
 import { errorMessage, issue } from './errors.ts';
 import { walkContent, formatPath } from './content.ts';
+import { CERTIFICATE_UNPROTECTED } from './report.ts';
 
 interface SuppliedKeys {
     keys: ReturnType<typeof readOneKey>[];
@@ -289,6 +290,26 @@ function checkSign1(message: CoseSign1, path: string, supplied: SuppliedKeys, op
                       )
                   )
         );
+
+        // RFC 9360 asks for the end-entity certificate to be integrity
+        // protected. The library decides whether it is, and the binding has
+        // already passed every other check, so only that one can fail here.
+        if (
+            binding?.verified &&
+            !message.verifyWithCertificateChain(anchors, { at, ...options, requireProtectedCertificate: true }).verified
+        )
+            entry.lines.push({
+                kind: 'warn',
+                code: CERTIFICATE_UNPROTECTED,
+                text: msg(
+                    'The certificate is not integrity protected: neither x5chain nor x5t is in the protected header. ' +
+                        'It could be replaced by another certificate for the same key without breaking the signature ' +
+                        '[RFC 9360, Section 2].',
+                    'Das Zertifikat ist nicht integritätsgeschützt. Weder x5chain noch x5t steht im geschützten Header. ' +
+                        'Es ließe sich gegen ein anderes Zertifikat für denselben Schlüssel austauschen, ohne die Signatur ' +
+                        'zu brechen [RFC 9360, Abschnitt 2].'
+                ),
+            });
     }
 
     return entry;
@@ -472,7 +493,7 @@ export function collectSignatures(
                 if (problem) {
                     const warning = problem.kind === 'warn';
                     const code = warning
-                        ? 'WARN_COSE_TRUST_UNCHECKED'
+                        ? (problem.code ?? 'WARN_COSE_TRUST_UNCHECKED')
                         : entry.trustFailure
                           ? 'ERR_COSE_TRUST'
                           : 'ERR_COSE_SIGNATURE';

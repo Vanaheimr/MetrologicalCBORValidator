@@ -169,7 +169,11 @@ function decodeVerdict(
         };
 
     return {
-        kind: signatures.some((entry) => entry.trust === 'unchecked') ? 'warn' : 'ok',
+        kind: signatures.some(
+            (entry) => entry.trust === 'unchecked' || entry.lines.some((line) => line.kind === 'warn')
+        )
+            ? 'warn'
+            : 'ok',
         message: msg(
             [
                 'Valid CBOR — deterministic encoding',

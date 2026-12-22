@@ -11,6 +11,9 @@ import { handleRequest } from '../src/worker.ts';
 import { preferredLanguage } from '../src/i18n.ts';
 import { explanation } from '../src/diagnostics-de.ts';
 import { publicKeys, signedRecord } from './fixtures/signed-record.mjs';
+import { withUnprotectedChain, certificatePem } from './fixtures/unprotected-certificate.mjs';
+import { buildExamples } from '../src/examples.ts';
+import { CoseSign1 } from '@vanaheimr/cose';
 
 const request = {
     mode: 'decode',
@@ -118,6 +121,46 @@ test('nested messages and countersignatures use distinct locations in the origin
             ['signature', '$[1][11]', 18],
             ['signature', '$ » payload.readings[0]', 149],
         ]
+    );
+});
+
+test('a trusted signer whose certificate is not integrity protected is a warning', () => {
+    const example = buildExamples().decode.find((entry) => entry.label.en === 'COSE with certificate');
+    const message = CoseSign1.parse(hexToBytes(example.value));
+    const keyText = certificatePem(message);
+    const unprotected = bytesToHex(withUnprotectedChain(message).toBytes());
+
+    // The example protects its x5chain, so trust comes without a warning.
+    const protectedResult = handleRequest({ ...request, text: example.value, keyText });
+    assert.equal(protectedResult.verdict.kind, 'ok');
+    assert.deepEqual(protectedResult.diagnostics, []);
+
+    const result = handleRequest({ ...request, text: unprotected, keyText });
+    const [signature] = result.signatures;
+    assert.equal(signature.trust, 'trusted');
+    assert.equal(isVerified(signature), true);
+    assert.deepEqual(
+        signature.lines.map((line) => line.kind),
+        ['ok', 'ok', 'ok', 'warn']
+    );
+    assert.match(signature.lines[3].text.en, /neither x5chain nor x5t is in the protected header/);
+    assert.match(signature.lines[3].text.de, /Weder x5chain noch x5t steht im geschützten Header/);
+    assert.equal(result.verdict.kind, 'warn');
+    assert.match(
+        result.verdict.message.en,
+        /1 trusted via supplied certificate · 1 certificate not integrity protected/
+    );
+    assert.match(result.verdict.message.de, /1 Zertifikat ohne Integritätsschutz/);
+    assert.deepEqual(
+        result.diagnostics.map((d) => [d.severity, d.source, d.code, d.path, d.byteOffset]),
+        [['warning', 'signature', 'WARN_COSE_CERTIFICATE_UNPROTECTED', '$', 0]]
+    );
+
+    // Without a trust anchor nothing is trusted, and only that is reported.
+    const untrusted = handleRequest({ ...request, text: unprotected });
+    assert.deepEqual(
+        untrusted.diagnostics.map((d) => d.code),
+        ['WARN_COSE_TRUST_UNCHECKED']
     );
 });
 

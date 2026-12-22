@@ -40,6 +40,8 @@ export interface Diagnostic {
 export interface Check {
     kind: Status;
     text: Message;
+    // A diagnostic code for a warning that is not the default one of its kind.
+    code?: string;
 }
 
 export interface Signature {

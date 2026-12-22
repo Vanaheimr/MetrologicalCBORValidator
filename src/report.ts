@@ -9,6 +9,9 @@ export interface ReportContext {
     detachedBytes: number | null;
 }
 
+/** Diagnostic code of a trusted signer whose certificate is not integrity protected. */
+export const CERTIFICATE_UNPROTECTED = 'WARN_COSE_CERTIFICATE_UNPROTECTED';
+
 export function isFailed(entry: Signature) {
     return entry.lines.some((line) => line.kind === 'error');
 }
@@ -69,10 +72,14 @@ export function signatureSummary(signatures: Signature[], compact = false) {
     const trusted = signatures.filter((entry) => entry.trust === 'trusted').length;
     const unchecked = signatures.filter((entry) => entry.trust === 'unchecked' && !isFailed(entry)).length;
     const failures = signatures.filter(isFailed).length;
+    const unprotected = signatures.filter(
+        (entry) => !isFailed(entry) && entry.lines.some((line) => line.code === CERTIFICATE_UNPROTECTED)
+    ).length;
     const en = [
         verified && (compact ? `${verified} verified` : `${verified} signature${verified === 1 ? '' : 's'} verified`),
         trusted && `${trusted} trusted via supplied certificate`,
         unchecked && `${unchecked} valid for embedded certificate · trust not established`,
+        unprotected && `${unprotected} certificate${unprotected === 1 ? '' : 's'} not integrity protected`,
         failures && `${failures} failed`,
     ]
         .filter(Boolean)
@@ -81,6 +88,7 @@ export function signatureSummary(signatures: Signature[], compact = false) {
         verified && (compact ? `${verified} bestätigt` : `${signatureCount(verified).de} bestätigt`),
         trusted && `${trusted} über das angegebene Zertifikat vertrauenswürdig`,
         unchecked && `${unchecked} für das eingebettete Zertifikat gültig · Vertrauen nicht bestätigt`,
+        unprotected && `${unprotected} ${unprotected === 1 ? 'Zertifikat' : 'Zertifikate'} ohne Integritätsschutz`,
         failures && `${failures} fehlgeschlagen`,
     ]
         .filter(Boolean)
