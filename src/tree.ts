@@ -21,7 +21,8 @@ import { McborError } from '@vanaheimr/metrological-cbor';
 import { markRange } from './inspector.ts';
 
 interface TreeContext {
-    state: { count: number; truncated: boolean; strict: boolean; embedded: Embedded; locations: Locations };
+    state: { count: number; truncated: boolean; embedded: Embedded; locations: Locations };
+    strict: boolean;
     role?: string;
     roles?: string[];
     listOf?: string[];
@@ -206,7 +207,7 @@ function annotatePrefix(item: CborValue) {
 
 function readingBadgeFor(tagValue: CborValue, ctx: TreeContext) {
     try {
-        const reading = metrologicalValueFromCbor(tagValue, { strict: ctx.state.strict });
+        const reading = metrologicalValueFromCbor(tagValue, { strict: ctx.strict });
         return badge(formatMetrologicalValue(reading), 'badge-reading');
     } catch (error) {
         const detail = errorMessage(error);
@@ -252,7 +253,11 @@ function renderBytes(value: Extract<CborValue, { type: 'bytes' }>, ctx: TreeCont
 
     const inner = ctx.state.embedded.get(value);
     if (inner) {
-        const child = renderNode(inner, { state: ctx.state, headerMap: ctx.role === 'protected' });
+        const child = renderNode(inner, {
+            state: ctx.state,
+            strict: ctx.strict && ctx.role !== 'payload',
+            headerMap: ctx.role === 'protected',
+        });
         if (child) {
             return containerNode(
                 bareCtx,
@@ -297,7 +302,7 @@ function renderNode(value: CborValue, ctx: TreeContext): HTMLElement | null {
 }
 
 function buildNode(value: CborValue, ctx: TreeContext) {
-    const { state } = ctx;
+    const { state, strict } = ctx;
     switch (value.type) {
         case 'int':
             return leafNode(ctx, [chip('int', 'chip-type'), h('span', 'scalar mono num', value.value.toString())]);
@@ -335,7 +340,7 @@ function buildNode(value: CborValue, ctx: TreeContext) {
         case 'array': {
             const children = value.items
                 .map((item, index) => {
-                    const childCtx: TreeContext = { state };
+                    const childCtx: TreeContext = { state, strict };
                     if (ctx.listOf) childCtx.roles = ctx.listOf;
                     const role = ctx.roles?.[index];
                     if (role) {
@@ -383,7 +388,7 @@ function buildNode(value: CborValue, ctx: TreeContext) {
                         state.truncated = true;
                         return null;
                     }
-                    const childCtx: TreeContext = { state, label: keyElement(key, ctx) };
+                    const childCtx: TreeContext = { state, strict, label: keyElement(key, ctx) };
 
                     if (
                         ctx.uncertaintyMap &&
@@ -450,7 +455,7 @@ function buildNode(value: CborValue, ctx: TreeContext) {
             if (name && tagNumber !== 44252)
                 badges.push(badge(name, COSE_TAGS[tagNumber] ? 'badge-cose' : 'badge-info'));
 
-            const childCtx: TreeContext = { state };
+            const childCtx: TreeContext = { state, strict };
 
             if (tagNumber === 44252) {
                 badges.push(badge('Metrological value', 'badge-mcbor'));
@@ -492,10 +497,10 @@ function appendBadge(element: HTMLElement, badgeElement: HTMLElement) {
 }
 
 export function renderTree(value: CborValue, strict: boolean, embedded: Embedded, locations: Locations) {
-    const state = { count: 0, truncated: false, strict, embedded, locations };
+    const state = { count: 0, truncated: false, embedded, locations };
     const container = $('tree');
     container.replaceChildren();
-    const root = renderNode(value, { state });
+    const root = renderNode(value, { state, strict });
     if (root) container.append(root);
     if (state.truncated)
         container.append(

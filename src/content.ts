@@ -12,15 +12,23 @@ export const COSE_TAGS: Record<number, { name: string; roles: string[] }> = {
 };
 
 /** A CBOR path from walk() as a readable pointer, e.g. `$.energy[0]`. */
-export function formatPath(prefix: string, path: CborPath) {
+export function formatPath(prefix: string, path: CborPath, offset?: number) {
     let result = prefix;
     for (const segment of path) {
         if (segment.kind === 'index') result += `[${segment.index}]`;
-        else if (segment.kind === 'key')
-            result += segment.key.type === 'text' ? `.${segment.key.value}` : `[${diagnostic(segment.key)}]`;
+        else if (segment.kind === 'key') {
+            const key = segment.key;
+            if (key.type !== 'text') result += `[${diagnostic(key)}]`;
+            else if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(key.value)) result += `.${key.value}`;
+            else result += `[${JSON.stringify(key.value)}]`;
+        }
         // tag segments add no name of their own
     }
-    return result.length > 512 ? result.slice(0, 509) + '…' : result;
+    if (result.length <= 512) return result;
+    // Keep an overlong prefix distinguishable until the final item is known.
+    if (offset === undefined) return result.slice(0, 513);
+    const suffix = `…@${offset}`;
+    return result.slice(0, 512 - suffix.length) + suffix;
 }
 
 // The codec's walk stops at byte strings. Follow only the decoded links
@@ -28,15 +36,18 @@ export function formatPath(prefix: string, path: CborPath) {
 export function walkContent(
     value: CborValue,
     content: Embedded,
-    visitor: (item: CborValue, path: CborPath, prefix: string) => void,
-    prefix = '$'
+    visitor: (item: CborValue, path: CborPath, prefix: string, inPayload: boolean) => void,
+    prefix = '$',
+    inPayload = false
 ) {
     walk(value, (item, path) => {
-        visitor(item, path, prefix);
+        visitor(item, path, prefix, inPayload);
         const inner = content.get(item);
         if (inner) {
-            const where = formatPath(prefix, path) + (item.type === 'tag' ? ' » payload' : '');
-            walkContent(inner, content, visitor, where);
+            const payload = item.type === 'tag' && item.tag !== 24n;
+            const boundary = item.type !== 'tag' ? '' : payload ? ' » payload' : ' » tag 24';
+            const where = formatPath(prefix, path) + boundary;
+            walkContent(inner, content, visitor, where, inPayload || payload);
         }
     });
 }

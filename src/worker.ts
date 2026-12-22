@@ -30,7 +30,7 @@ export function handleRequest(request: ValidationRequest): ValidationResponse {
             errorMessage(error),
             error instanceof LocalizedError ? error.de : 'Die Prüfung konnte nicht abgeschlossen werden.'
         );
-        if (error instanceof LimitError) return failure(issue('limit', 'ERR_PROCESSING_LIMIT', error), message);
+        if (error instanceof LimitError) return failure(issue('limit', error.code, error), message);
         return failure(issue('validator', 'ERR_VALIDATION', error), message);
     }
 }

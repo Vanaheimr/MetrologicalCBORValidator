@@ -62,6 +62,89 @@ test('v1 covers encoded and decoded documents, warnings, invalid readings and fa
     }
 });
 
+test('tag 24 readings contribute once to the verdict with offsets in the original document', () => {
+    for (const [hex, path, offset] of [
+        ['D81846D9ACDC820100', '$ » tag 24', 3],
+        ['D81849D81846D9ACDC820100', '$ » tag 24 » tag 24', 6],
+        ['D8185F43D9ACDC43820100FF', '$ » tag 24', 4],
+        ['D28440A049D81846D9ACDC82010040', '$ » payload » tag 24', 8],
+    ]) {
+        const report = exported(hex);
+        assert.equal(report.verdict.kind, 'error');
+        assert.deepEqual(
+            report.document.readings.map((r) => [r.path, r.ok]),
+            [[path, false]]
+        );
+        assert.deepEqual(
+            report.diagnostics.filter((d) => d.source === 'reading').map((d) => [d.code, d.path, d.byteOffset]),
+            [['ERR_UNIT_ID_RESERVED', path, offset]]
+        );
+    }
+    assert.equal(exported('D81846D9ACDC820104').document.readings[0].ok, true);
+    assert.equal(exported('D81847D9ACDC83010400').diagnostics[0].code, 'ERR_PREFIX_REDUNDANT');
+    assert.equal(exported('D28440A04AD81847D9ACDC8301040040').document.readings[0].ok, true);
+});
+
+test('tag 24 preserves nested signature checks and reading paths', () => {
+    const report = exported('D8185902C9' + signedRecord, { keyText: Object.values(publicKeys).join('\n') });
+    assert.equal(report.document.signatures.length, 4);
+    assert.ok(report.document.signatures.every((s) => s.status === 'verified' && s.path.startsWith('$ » tag 24')));
+    assert.equal(report.document.readings.length, 2);
+    assert.equal(report.document.readings[0].path, '$ » tag 24 » payload.readings[0] » payload.energy');
+});
+
+test('report paths distinguish nested keys from literal punctuation and escape text keys', () => {
+    const report = exported('A26161A16162D9ACDC82010063612E62D9ACDC820100');
+    assert.deepEqual(
+        report.diagnostics.map((d) => [d.path, d.byteOffset]),
+        [
+            ['$.a.b', 6],
+            ['$["a.b"]', 16],
+        ]
+    );
+    assert.deepEqual(
+        report.document.readings.map((r) => r.path),
+        ['$.a.b', '$["a.b"]']
+    );
+    const keys = ['', 'a[0]', 'a"b', '\\', '\n', ' » payload', '0'];
+    const encoded = exported(JSON.stringify(Object.fromEntries(keys.map((key) => [key, '5.0 mA']))), {
+        mode: 'encode',
+    });
+    assert.deepEqual(
+        encoded.document.readings.map((r) => r.path).sort(),
+        keys.map((key) => '$[' + JSON.stringify(key) + ']').sort()
+    );
+});
+
+test('long paths with a common prefix retain distinct offsets', () => {
+    const text = JSON.stringify({ ['a'.repeat(520)]: ['5.0 mA', '1.0 mA'] });
+    const paths = exported(text, { mode: 'encode' }).document.readings.map((r) => r.path);
+    assert.equal(new Set(paths).size, 2);
+    for (const path of paths) {
+        assert.ok(path.length <= 512);
+        assert.match(path, /…@\d+$/);
+    }
+});
+
+test('a malformed verification key fails the check only for signed documents', () => {
+    const keyText = 'FFF';
+    const signed = exported(signedRecord, { keyText });
+    assert.equal(signed.verdict.kind, 'error');
+    assert.ok(signed.document.keyError);
+    assert.ok(signed.document.signatures.every((s) => s.status === 'unchecked'));
+    assert.deepEqual(
+        signed.diagnostics.map((d) => [d.source, d.code, d.severity]),
+        [['key', 'ERR_VERIFICATION_KEY', 'error']]
+    );
+    const unsigned = exported('01', { keyText });
+    assert.equal(unsigned.verdict.kind, 'ok');
+    assert.equal(unsigned.document.keyError, null);
+    assert.deepEqual(unsigned.diagnostics, []);
+    const oversized = 'ä'.repeat(32769);
+    assert.equal(exported(signedRecord, { keyText: oversized }).diagnostics[0].code, 'ERR_VERIFICATION_KEY_LIMIT');
+    assert.deepEqual(exported('01', { keyText: oversized }).diagnostics, []);
+});
+
 test('older v1 reports may omit diagnostics but current exports must supply the array', () => {
     for (const text of ['00', 'FF']) {
         const legacy = exported(text);

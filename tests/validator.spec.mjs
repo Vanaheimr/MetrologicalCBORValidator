@@ -623,6 +623,16 @@ test.describe('CBOR → JSON', () => {
         await verifyKey(page).fill('A101FF');
         await expect(page.locator('#keyStatus')).toContainText('Neither a COSE_Key nor an X.509 certificate');
         await expect(signatures(page)).toHaveClass(/\bsig-pending\b/);
+        await expect(status(page)).toHaveClass(/\berror\b/);
+        await expect(status(page)).toContainText('ERR_VERIFICATION_KEY');
+        await page.locator('#language').selectOption('de');
+        await expect(status(page)).toContainText('Ungültiger Prüfschlüssel');
+        await input(page).fill('01');
+        await expect(status(page)).toHaveClass(/\bok\b/);
+        await expect(verifyKey(page)).toBeHidden();
+        const report = JSON.parse((await download(page, 'exportReport')).data);
+        expect(report.diagnostics).toEqual([]);
+        expect(report.document.keyError).toBeNull();
     });
 });
 
@@ -749,6 +759,12 @@ test.describe('processing limits', () => {
         await expect(status(page)).toContainText('Verification keys exceed 64 KiB');
         await expect(signatures(page)).toHaveCount(0);
         await expect(page.locator('#tree')).toBeHidden();
+        const signed = await input(page).inputValue();
+        await input(page).fill('01');
+        await expect(status(page)).toHaveClass(/\bok\b/);
+        await expect(verifyKey(page)).toBeHidden();
+        await input(page).fill(signed);
+        await expect(status(page)).toContainText('Verification keys exceed 64 KiB');
         await verifyKey(page).fill(key);
         await expect(signatures(page)).toHaveClass(/\bsig-verified\b/);
         await expect(page.locator('#tree')).toBeVisible();
@@ -984,6 +1000,19 @@ test.describe('binary files, byte inspector and reports', () => {
         await expect(results(page)).toBeHidden();
     });
 
+    test('jumps to the original bytes of an invalid reading inside tag 24', async ({ page }) => {
+        await input(page).fill('D81846D9ACDC820100');
+        await expect(status(page)).toContainText('ERR_UNIT_ID_RESERVED');
+        await page.locator('.reading-bad .byte-jump').click();
+        await expect(page.locator('#hexOut [data-byte="3"]')).toBeFocused();
+        await expect(page.locator('#tree .selected > .offset')).toHaveText('@3–8');
+        const report = JSON.parse((await download(page, 'exportReport')).data);
+        expect(report.diagnostics).toMatchObject([{ code: 'ERR_UNIT_ID_RESERVED', path: '$ » tag 24', byteOffset: 3 }]);
+        await input(page).fill('D28440A04AD81847D9ACDC8301040040');
+        await expect(page.locator('.reading-path')).toHaveText('$ » payload » tag 24');
+        await expect(page.locator('#tree .badge-reading')).toHaveText(['1 A', 'A — ampere']);
+    });
+
     test('navigates independently to every invalid reading and exports all paths', async ({ page }) => {
         await input(page).fill('82D9ACDC820100D9ACDC82F93E0005');
         await expect(status(page)).toContainText('2 tag-44252 items');
@@ -1079,6 +1108,11 @@ test.describe('binary files, byte inspector and reports', () => {
         const buffer = Buffer.concat([Buffer.from('5903fd', 'hex'), Buffer.alloc(1021)]);
         await page.locator('#binaryFile').setInputFiles({ ...file, buffer });
         await expect(status(page)).toContainText('1024 bytes (file)');
+        await page.locator('#modeEncode').click();
+        await page.getByRole('button', { name: 'Simple readings' }).click();
+        await page.locator('#modeDecode').click();
+        await expect(status(page)).toContainText('1024 bytes (file)');
+        await expect(page.locator('#dropHint')).toContainText(file.name);
         expect((await download(page, 'downloadCbor')).data.equals(buffer)).toBe(true);
     });
 });
@@ -1103,6 +1137,12 @@ for (const [name, type] of [
                 .locator('#payloadFile')
                 .setInputFiles({ name: 'payload.bin', mimeType: 'application/octet-stream', buffer });
         await upload(payload);
+        await expect(signatures(page)).toHaveClass(/sig-verified/);
+        await page.locator('#modeEncode').click();
+        await page.getByRole('button', { name: 'Simple readings' }).click();
+        await page.locator('#modeDecode').click();
+        await expect(page.locator('#payloadStatus')).toContainText('payload.bin');
+        await expect(verifyKey(page)).toHaveValue(keyHex);
         await expect(signatures(page)).toHaveClass(/sig-verified/);
         const report = (await download(page, 'exportReport')).data.toString();
         expect(report).not.toContain(keyHex);

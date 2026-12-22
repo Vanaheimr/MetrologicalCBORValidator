@@ -14,7 +14,8 @@ export type Comparison = ReturnType<typeof compareEncoding>;
 export interface ValidationRequest {
     mode: Mode;
     text: string;
-    keyText: string;
+    // null means the key field exceeded its budget and was withheld from the worker.
+    keyText: string | null;
     binary: Uint8Array | null;
     payload: Uint8Array | null;
     detect: boolean;

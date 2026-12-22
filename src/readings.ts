@@ -54,12 +54,12 @@ function standardUncertaintyNote(reading: MetrologicalValue) {
 
 export function collectReadings(value: CborValue, strict: boolean, content: Embedded, locations: Locations) {
     const list: Reading[] = [];
-    walkContent(value, content, (item, path, prefix) => {
+    walkContent(value, content, (item, path, prefix, inPayload) => {
         if (isTagged(item, METROLOGICAL_VALUE_TAG)) {
             if (list.length >= 1000) limit(msg('More than 1,000 metrological readings.', 'Mehr als 1.000 Messwerte.'));
-            const where = formatPath(prefix, path);
+            const where = formatPath(prefix, path, locations.get(item)?.start);
             try {
-                const reading = metrologicalValueFromCbor(item, { strict: strict && prefix === '$' });
+                const reading = metrologicalValueFromCbor(item, { strict: strict && !inPayload });
                 let note = null;
                 try {
                     note = standardUncertaintyNote(reading);

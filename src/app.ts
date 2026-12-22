@@ -1,5 +1,5 @@
 import { bytesToHex } from '@vanaheimr/metrological-cbor';
-import { utf8, validateFileSize } from './conversion.ts';
+import { boundedKeyText, validateFileSize } from './conversion.ts';
 import { validationReport } from './report.ts';
 import type { Mode, ValidationRequest, ValidationResponse } from './model.ts';
 import { errorMessage, failure, issue } from './errors.ts';
@@ -13,7 +13,6 @@ const dropHint = msg(
     'Drop a binary CBOR file here or use Open .cbor.',
     'Binäre CBOR-Datei hier ablegen oder über „.cbor öffnen“ auswählen.'
 );
-const MAX_KEY_BYTES = 64 * 1024;
 
 interface PageState {
     mode: Mode;
@@ -38,7 +37,7 @@ function renderExampleButtons() {
         const button = h('button', 'example', example.label);
         button.type = 'button';
         button.addEventListener('click', () => {
-            resetImports();
+            if (state.mode === 'decode') resetImports();
             $('input').value = example.value;
             state.inputs[state.mode] = example.value;
             if (example.key !== undefined) $('verifyKey').value = example.key;
@@ -141,27 +140,7 @@ function run() {
         return;
     }
 
-    const keyText = state.mode === 'decode' ? $('verifyKey').value : '';
-    if (keyText.length > MAX_KEY_BYTES || utf8(keyText).length > MAX_KEY_BYTES) {
-        // Keep the field accessible so the user can correct the input.
-        $('results').hidden = false;
-        $('sigPanel').hidden = false;
-        $('results').classList.add('keys-only');
-        $('sigList').replaceChildren();
-        setText($('sigMeta'), '');
-        $('keyStatus').replaceChildren(
-            h(
-                'span',
-                null,
-                msg('Reduce the verification keys to 64 KiB or less.', 'Begrenzen Sie die Prüfschlüssel auf 64 KiB.')
-            )
-        );
-        const error = 'Processing limit exceeded. Verification keys exceed 64 KiB.';
-        const message = msg(error, 'Verarbeitungsgrenze überschritten. Die Prüfschlüssel sind größer als 64 KiB.');
-        setStatus('error', message);
-        prepareReport(failure(issue('limit', 'ERR_PROCESSING_LIMIT', error), message));
-        return;
-    }
+    const keyText = state.mode === 'decode' ? boundedKeyText($('verifyKey').value) : '';
     setStatus('idle', msg('Processing …', 'Prüfung läuft …'));
     $('cancelRun').hidden = false;
     try {

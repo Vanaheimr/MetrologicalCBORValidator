@@ -145,6 +145,22 @@ export const outputs: Record<string, string> = { hex: '', json: '', diag: '' };
 export function showFailure(result: ValidationError) {
     setStatus('error', msg(result.error, result.errorDe), result.details);
     const { bytes, diagnostics } = result;
+    if (diagnostics[0]?.code === 'ERR_VERIFICATION_KEY_LIMIT') {
+        // Keep the field accessible so the user can correct the input.
+        $('results').hidden = false;
+        $('sigPanel').hidden = false;
+        $('results').classList.add('keys-only');
+        $('sigList').replaceChildren();
+        setText($('sigMeta'), '');
+        $('keyStatus').replaceChildren(
+            h(
+                'span',
+                null,
+                msg('Reduce the verification keys to 64 KiB or less.', 'Begrenzen Sie die Prüfschlüssel auf 64 KiB.')
+            )
+        );
+        return;
+    }
     $('results').hidden = !bytes?.length;
     if (!bytes?.length) return;
     $('results').classList.remove('keys-only');

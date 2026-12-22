@@ -2,7 +2,7 @@ import { LocalizedError, msg, type Message } from './i18n.ts';
 import { bytesToHex } from '@vanaheimr/metrological-cbor';
 import { CoseSign1, CoseSign, CoseKey, X509Certificate } from '@vanaheimr/cose';
 import { limit, LimitError } from './limits.ts';
-import { parseBinaryInput, base64ToBytes, printableBytes } from './conversion.ts';
+import { parseBinaryInput, base64ToBytes, printableBytes, boundedKeyText } from './conversion.ts';
 import type { CborValue } from '@vanaheimr/metrological-cbor';
 import type { Verification, VerifyOptions, CoseSignature } from '@vanaheimr/cose';
 import type { Check, Signature, Embedded, Locations } from './model.ts';
@@ -57,7 +57,13 @@ function readOneKey(bytes: Uint8Array) {
  * stand anywhere; other keys, as hexadecimal or Base64, are separated by an
  * empty line, or stand one per line.
  */
-export function readVerificationKey(text: string) {
+function readVerificationKey(keyText: string | null) {
+    const text = boundedKeyText(keyText);
+    if (text === null)
+        limit(
+            msg('Verification keys exceed 64 KiB.', 'Die Prüfschlüssel sind größer als 64 KiB.'),
+            'ERR_VERIFICATION_KEY_LIMIT'
+        );
     const verification: SuppliedKeys = { keys: [], error: null };
 
     const pems = [...text.matchAll(/-----BEGIN CERTIFICATE-----([\s\S]*?)-----END CERTIFICATE-----/g)];
@@ -428,18 +434,21 @@ function checkSign(message: CoseSign, path: string, supplied: SuppliedKeys, rema
 
 export function collectSignatures(
     value: CborValue,
-    supplied: SuppliedKeys,
+    keyText: string | null,
     payload: Uint8Array | null,
     content: Embedded,
     locations: Locations
 ) {
     const list: Signature[] = [];
+    let supplied: SuppliedKeys | undefined;
 
     walkContent(value, content, (item, path, prefix) => {
         if (item.type !== 'tag' || (Number(item.tag) !== 18 && Number(item.tag) !== 98)) return;
         const remaining = MAX_SIGNATURES - list.length;
         if (remaining <= 0) limit(msg('More than 256 signatures.', 'Mehr als 256 Signaturen.'));
-        const where = formatPath(prefix, path);
+        // The key editor is hidden for unsigned documents. Parse its contents only on first use.
+        supplied ??= readVerificationKey(keyText);
+        const where = formatPath(prefix, path, locations.get(item)?.start);
         try {
             const sign1 = item.tag === 18n;
             const message = sign1 ? CoseSign1.parse(item) : CoseSign.parse(item);
@@ -494,5 +503,11 @@ export function collectSignatures(
     });
 
     if (list.length > MAX_SIGNATURES) limit(msg('More than 256 signatures.', 'Mehr als 256 Signaturen.'));
-    return list;
+    return {
+        signatures: list,
+        verification: {
+            descriptions: supplied?.keys.map((key) => key.description) ?? [],
+            error: supplied?.error ?? null,
+        },
+    };
 }

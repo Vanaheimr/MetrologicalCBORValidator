@@ -88,16 +88,25 @@ document. Byte strings, including signed payloads, keep their contents.
 Underlined bytes differ at that offset. Use **Show first difference** to
 jump to the first mismatch or download the deterministic variant separately.
 
-The validator follows nested COSE_Sign1 and COSE_Sign messages in CBOR
-payloads, including messages stored as individual byte strings. The page
-and JSON report use the same paths for each signature and reading, such as
-`$ » payload.readings[0] » payload.energy`. Each signature needs its own
-matching key or certificate.
+The validator checks readings and signatures inside decoded tag 24 items
+and follows nested COSE_Sign1 and COSE_Sign messages in CBOR payloads,
+including messages stored as individual byte strings. The page and JSON
+report use the same paths, such as `$ » tag 24.energy` and
+`$ » payload.readings[0] » payload.energy`. Text keys that are not simple
+identifiers use JSON quoting. For example, `$["a.b"]` names a single key
+and `$.a.b` names two nested keys. Shortened paths end with `…@` and the
+item's byte offset in the original document.
+
+Each signature needs its own matching key or certificate. A malformed
+verification key causes an error verdict. A signature that could not be
+checked remains unchecked. Unsigned documents ignore the key field.
 
 For a detached COSE_Sign1 or COSE_Sign, select the exact original payload
 file in **Signatures**. One file applies to all detached signatures and
 countersignatures in the document. Embedded payloads remain unchanged.
-Editing or replacing the CBOR clears the external payload.
+Switching modes and choosing JSON examples preserve the imported CBOR
+file and external payload. Editing or replacing the CBOR clears the
+external payload.
 
 ### Keyboard
 

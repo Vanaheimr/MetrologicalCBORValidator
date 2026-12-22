@@ -6,11 +6,18 @@ const MAX_ITEMS = 10_000;
 
 export const MAX_OUTPUT = 2 * 1024 * 1024;
 
-export class LimitError extends LocalizedError {}
+export class LimitError extends LocalizedError {
+    readonly code: string;
+    constructor(message: Message, code = 'ERR_PROCESSING_LIMIT') {
+        super(message);
+        this.code = code;
+    }
+}
 
-export function limit(message: Message): never {
+export function limit(message: Message, code?: string): never {
     throw new LimitError(
-        msg(`Processing limit exceeded. ${message.en}`, `Verarbeitungsgrenze überschritten. ${message.de}`)
+        msg(`Processing limit exceeded. ${message.en}`, `Verarbeitungsgrenze überschritten. ${message.de}`),
+        code
     );
 }
 
@@ -71,8 +78,8 @@ function startsWithSignedMessage(bytes: Uint8Array) {
 // neither can restart the decoder with a fresh depth or item allowance.
 export function inspectDocument(root: CborValue, maxDepth: number, coseTags: Record<number, { roles: string[] }>) {
     const embedded: Map<CborValue, CborValue> = new Map();
-    // The tree also displays protected headers. Only follow the links in
-    // content when looking for readings and signatures inside payloads.
+    // The tree also displays protected headers. Validation follows only
+    // explicit tag 24 content, payloads and signed messages in payloads.
     const content: Map<CborValue, CborValue> = new Map();
     let remaining = MAX_ITEMS;
     let bytesLeft = MAX_OUTPUT;
@@ -111,7 +118,10 @@ export function inspectDocument(root: CborValue, maxDepth: number, coseTags: Rec
             const roles = coseTags[Number(item.tag)]?.roles;
             const wrapper = nested ? 'embeddedContent' : 'embedded';
             visit(item.value, depth + 1, item.tag === 24n ? wrapper : (roles ?? nested));
-            if (roles?.includes('payload') && item.value.type === 'array') {
+            if (item.tag === 24n) {
+                const inner = embedded.get(item.value);
+                if (inner) content.set(item, inner);
+            } else if (roles?.includes('payload') && item.value.type === 'array') {
                 const payload = embedded.get(item.value.items[roles.indexOf('payload')]);
                 if (payload) content.set(item, payload);
             }
@@ -163,7 +173,8 @@ export function inspectDocument(root: CborValue, maxDepth: number, coseTags: Rec
                 return; // A COSE payload need not be CBOR.
             }
             embedded.set(item, child);
-            if (nested || role === 'embeddedContent') content.set(item, child);
+            // Tag 24 and COSE link from their tag, not also from the byte string.
+            if (nested) content.set(item, child);
             visit(child, depth + 1, role === 'payload' || role === 'embeddedContent' ? 'content' : undefined);
         }
     }

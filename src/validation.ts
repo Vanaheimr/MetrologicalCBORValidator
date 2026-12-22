@@ -5,7 +5,7 @@ import {
     jsonTextToMcbor,
     McborError,
 } from '@vanaheimr/metrological-cbor';
-import { LocalizedError, msg, readingCount } from './i18n.ts';
+import { LocalizedError, msg, readingCount, type Message } from './i18n.ts';
 import { explanation } from './diagnostics-de.ts';
 import { checkJson, checkOutput, decoderLimits, inspectDocument, limit } from './limits.ts';
 import { parseBinaryInput, compareEncoding, validateFileSize, utf8 } from './conversion.ts';
@@ -24,7 +24,7 @@ import type {
 import { errorMessage, diagnosticDetails, decoderIssue, failure, issue } from './errors.ts';
 import { COSE_TAGS } from './content.ts';
 import { collectReadings } from './readings.ts';
-import { collectSignatures, readVerificationKey } from './signatures.ts';
+import { collectSignatures } from './signatures.ts';
 import { JSON_TOKEN, prepareJson } from './json.ts';
 
 type Limits = ReturnType<typeof decoderLimits>;
@@ -111,7 +111,12 @@ function encodeInput(text: string, detect: boolean, limits: Limits): ParsedInput
     return { bytes, encoding: 'JSON', value: decodeCbor(bytes, { strict: true, limits }) };
 }
 
-function decodeVerdict(input: ParsedInput, readings: Reading[], signatures: Signature[]): Verdict {
+function decodeVerdict(
+    input: ParsedInput,
+    readings: Reading[],
+    signatures: Signature[],
+    keyError: Message | null
+): Verdict {
     const invalid = readings.filter((reading) => !reading.ok);
     const failedEntry = signatures.find(isFailed);
     if (invalid.length)
@@ -139,6 +144,12 @@ function decodeVerdict(input: ParsedInput, readings: Reading[], signatures: Sign
         };
     }
 
+    if (keyError)
+        return {
+            kind: 'error',
+            message: msg(`Invalid verification key. ${keyError.en}`, `Ungültiger Prüfschlüssel. ${keyError.de}`),
+            details: ['ERR_VERIFICATION_KEY'],
+        };
     const summary = signatureSummary(signatures);
     if (input.strictError)
         return {
@@ -207,17 +218,15 @@ export function analyze({
     const { embedded, content } = inspectDocument(value, maxDepth, COSE_TAGS);
     const locations = locateBytes(bytes, value, embedded);
     const readings = collectReadings(value, strict, content, locations);
-    const supplied = readVerificationKey(keyText);
-    const signatures = collectSignatures(value, supplied, payload, content, locations);
+    const { signatures, verification } = collectSignatures(value, keyText, payload, content, locations);
     const diagnostics: Diagnostic[] = [];
     for (const reading of readings) if (!reading.ok) diagnostics.push(reading.diagnostic);
     for (const entry of signatures) if (entry.diagnostic) diagnostics.push(entry.diagnostic);
     if (input.strictError) diagnostics.push(input.strictError);
-    if (supplied.error) diagnostics.push(issue('key', 'ERR_VERIFICATION_KEY', supplied.error.en));
+    if (verification.error) diagnostics.push(issue('key', 'ERR_VERIFICATION_KEY', verification.error.en));
 
-    const verification = { descriptions: supplied.keys.map((key) => key.description), error: supplied.error };
     const verdict: Verdict = decode
-        ? decodeVerdict(input, readings, signatures)
+        ? decodeVerdict(input, readings, signatures, verification.error)
         : {
               kind: 'ok',
               message: msg(

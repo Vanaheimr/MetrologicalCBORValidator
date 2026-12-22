@@ -81,6 +81,11 @@ export function validateFileSize(size: number, maxKiB: number) {
 
 export const utf8 = (text: string) => new TextEncoder().encode(text);
 
+const MAX_KEY_BYTES = 64 * 1024;
+export function boundedKeyText(text: string | null) {
+    return text !== null && text.length <= MAX_KEY_BYTES && utf8(text).length <= MAX_KEY_BYTES ? text : null;
+}
+
 export function printableBytes(bytes: Uint8Array) {
     if (bytes.length === 0 || bytes.length > 64) return null;
     for (const b of bytes) if (b < 0x20 || b > 0x7e) return null;
