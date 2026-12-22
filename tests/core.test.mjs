@@ -11,7 +11,12 @@ import { handleRequest } from '../src/worker.ts';
 import { preferredLanguage } from '../src/i18n.ts';
 import { explanation } from '../src/diagnostics-de.ts';
 import { publicKeys, signedRecord } from './fixtures/signed-record.mjs';
-import { withUnprotectedChain, certificatePem } from './fixtures/unprotected-certificate.mjs';
+import {
+    withUnprotectedChain,
+    withTwoSigners,
+    secondSigner,
+    certificatePem,
+} from './fixtures/unprotected-certificate.mjs';
 import { buildExamples } from '../src/examples.ts';
 import { CoseSign1 } from '@vanaheimr/cose';
 
@@ -162,6 +167,59 @@ test('a trusted signer whose certificate is not integrity protected is a warning
         untrusted.diagnostics.map((d) => d.code),
         ['WARN_COSE_TRUST_UNCHECKED']
     );
+});
+
+test('each COSE_Sign signer is checked against the certificate chain it carries', () => {
+    const example = buildExamples().decode.find((entry) => entry.label.en === 'COSE with certificate');
+    const single = CoseSign1.parse(hexToBytes(example.value));
+    const text = bytesToHex(withTwoSigners(single).toBytes());
+    const anchor = certificatePem(single);
+    const operatorKey = bytesToHex(secondSigner.publicKey().toBytes());
+    const check = (keyText, hex = text) => handleRequest({ ...request, text: hex, keyText });
+    const kinds = (result) => result.signatures.map((entry) => entry.lines.map((line) => line.kind));
+
+    // Without keys the embedded certificate is used, but establishes no trust.
+    const embedded = check('');
+    assert.deepEqual(kinds(embedded), [['ok', 'idle', 'warn'], ['idle']]);
+    assert.equal(embedded.signatures[0].trust, 'unchecked');
+    assert.equal(embedded.signatures[1].trust, undefined);
+    assert.equal(embedded.verdict.kind, 'warn');
+    assert.deepEqual(
+        embedded.diagnostics.map((d) => [d.code, d.path]),
+        [['WARN_COSE_TRUST_UNCHECKED', '$.signatures[0]']]
+    );
+    assert.ok(embedded.diagnostics[0].byteOffset > 0);
+
+    // The key of one signer is no evidence against the other.
+    const other = check(operatorKey);
+    assert.deepEqual(kinds(other), [['idle', 'ok', 'idle', 'warn'], ['ok']]);
+    assert.match(other.signatures[0].lines[0].text.en, /may be for another signer/);
+    assert.equal(isVerified(other.signatures[0]), false);
+    assert.equal(isVerified(other.signatures[1]), true);
+
+    const trusted = check(`${anchor}\n${operatorKey}`);
+    assert.deepEqual(kinds(trusted), [['ok', 'ok', 'ok'], ['ok']]);
+    assert.equal(trusted.signatures[0].trust, 'trusted');
+    assert.equal(trusted.signatures[1].trust, undefined);
+    assert.match(trusted.signatures[0].lines[2].text.en, /^Signature trusted/);
+    assert.equal(trusted.verdict.kind, 'ok');
+    assert.match(trusted.verdict.message.en, /2 signatures verified · 1 trusted via supplied certificate/);
+
+    const unprotected = check(
+        `${anchor}\n${operatorKey}`,
+        bytesToHex(withTwoSigners(single, { protectedChain: false }).toBytes())
+    );
+    assert.deepEqual(
+        unprotected.diagnostics.map((d) => [d.code, d.path]),
+        [['WARN_COSE_CERTIFICATE_UNPROTECTED', '$.signatures[0]']]
+    );
+
+    // A changed payload fails for both, whatever the chain says.
+    const payload = bytesToHex(single.payload);
+    const changed = check(`${anchor}\n${operatorKey}`, text.replace(payload, payload.replace('31495341', '32495341')));
+    assert.deepEqual(kinds(changed), [['error', 'ok', 'error'], ['error']]);
+    assert.equal(changed.signatures[0].trust, 'failed');
+    assert.equal(changed.verdict.kind, 'error');
 });
 
 function inspect(hex) {

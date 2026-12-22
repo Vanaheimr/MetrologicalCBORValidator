@@ -146,8 +146,8 @@ The extended JSON rendering keeps unknown tag numbers up to
 consumer can read all 64 bits. For example, `DB002000000000000100` becomes
 `{"cbor:tag":"9007199254740993","cbor:content":0}`.
 
-For COSE_Sign1 with an embedded certificate, the page reports three checks
-separately. A signature can match the certificate carried by the message
+For a COSE_Sign1 message or a COSE_Sign signature with an embedded
+certificate, the page reports three checks separately. A signature can match the certificate carried by the message
 even when its issuer is unknown. This gives a warning and does not count
 towards the verified total. Supply a certificate you already trust to
 validate the chain at the current time. The message earns a trusted verdict
@@ -159,6 +159,11 @@ nor `x5t` is in its protected header. RFC 9360 requires the certificate to
 be integrity protected. Without that, the certificate could be replaced by
 another one for the same key without breaking the signature. The signature
 still counts as verified and trusted.
+
+Every signer of a COSE_Sign message carries its own chain and is judged on
+its own. Trust in one signature says nothing about the others. A chain in
+the header of the message body names no signer and is ignored. When signers
+have different issuers, supply one trusted certificate for each of them.
 
 ### Validating an exported report
 

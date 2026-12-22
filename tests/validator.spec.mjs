@@ -17,7 +17,12 @@ import { bytesToHex, hexToBytes, jsonTextToMcbor } from '@vanaheimr/metrological
 import { CoseSign, CoseSign1, CoseKey, CoseCurves, CoseAlgorithms } from '@vanaheimr/cose';
 import { signedRecord, publicKeys } from './fixtures/signed-record.mjs';
 import { assertCurrentReport } from './report-schema.mjs';
-import { withUnprotectedChain, certificatePem } from './fixtures/unprotected-certificate.mjs';
+import {
+    withUnprotectedChain,
+    withTwoSigners,
+    secondSigner,
+    certificatePem,
+} from './fixtures/unprotected-certificate.mjs';
 
 const require = createRequire(import.meta.url);
 
@@ -629,6 +634,34 @@ test.describe('CBOR → JSON', () => {
         await page.locator('#language').selectOption('de');
         await expect(signatures(page)).toContainText('Das Zertifikat ist nicht integritätsgeschützt.');
         await expect(status(page)).toContainText('1 Zertifikat ohne Integritätsschutz');
+    });
+
+    test('checks each COSE_Sign signer against the certificate it carries', async ({ page }) => {
+        await page.getByRole('button', { name: 'COSE with certificate' }).click();
+        const example = CoseSign1.parse(hexToBytes(await input(page).inputValue()));
+        await input(page).fill(bytesToHex(withTwoSigners(example).toBytes()));
+        const meter = page.locator('#sigList .sig').nth(0);
+        const operator = page.locator('#sigList .sig').nth(1);
+        await expect(meter).toHaveClass(/\bsig-untrusted\b/);
+        await expect(meter).toContainText('Signature valid for the embedded certificate');
+        await expect(operator).toHaveClass(/\bsig-pending\b/);
+
+        const operatorKey = bytesToHex(secondSigner.publicKey().toBytes());
+        await verifyKey(page).fill(`${certificatePem(example)}\n${operatorKey}`);
+        await expect(meter).toHaveClass(/\bsig-verified\b/);
+        await expect(meter).toContainText('Signature trusted via the supplied certificate');
+        await expect(operator).toHaveClass(/\bsig-verified\b/);
+        await expect(operator).not.toContainText('trusted');
+        await expect(status(page)).toHaveClass(/\bok\b/);
+        await expect(status(page)).toContainText('2 signatures verified · 1 trusted via supplied certificate');
+        const report = JSON.parse((await download(page, 'exportReport')).data);
+        expect(report.document.signatures).toMatchObject([
+            { status: 'verified', trust: 'trusted' },
+            { status: 'verified', trust: null },
+        ]);
+
+        await page.locator('#language').selectOption('de');
+        await expect(meter).toContainText('Die Signatur ist über das angegebene Zertifikat vertrauenswürdig.');
     });
 
     test('reports an unrelated trust anchor separately from a valid signature', async ({ page }) => {

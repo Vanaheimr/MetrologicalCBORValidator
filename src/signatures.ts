@@ -4,7 +4,7 @@ import { CoseSign1, CoseSign, CoseKey, X509Certificate } from '@vanaheimr/cose';
 import { limit, LimitError } from './limits.ts';
 import { parseBinaryInput, base64ToBytes, printableBytes, boundedKeyText } from './conversion.ts';
 import type { CborValue } from '@vanaheimr/metrological-cbor';
-import type { Verification, VerifyOptions, CoseSignature } from '@vanaheimr/cose';
+import type { Verification, VerifyOptions, CertificateChainVerifyOptions, CoseSignature } from '@vanaheimr/cose';
 import type { Check, Signature, Embedded, Locations } from './model.ts';
 import { errorMessage, issue } from './errors.ts';
 import { walkContent, formatPath } from './content.ts';
@@ -170,14 +170,44 @@ function checkWithSuppliedKeys(supplied: SuppliedKeys, kid: Uint8Array | null, v
           );
 }
 
+/** One signer: a COSE_Sign1 message, or one signature of a COSE_Sign message. */
+interface Signer {
+    source: CoseSign1 | CoseSignature;
+    detached: boolean;
+    // Whether a key that does not match may belong to another signer.
+    shared: boolean;
+    trusted: Message;
+    untrusted: Message;
+    verify(key: CoseKey): Verification;
+    verifyChain(anchors: X509Certificate[], options: CertificateChainVerifyOptions): Verification;
+}
+
 function checkSign1(message: CoseSign1, path: string, supplied: SuppliedKeys, options: VerifyOptions) {
     const entry: Signature = {
         path,
         title: signatureTitle(msg('COSE_Sign1', 'COSE_Sign1'), message.algorithm?.name, message.keyIdentifier),
         lines: [],
     };
+    return checkSigner(entry, supplied, options, {
+        source: message,
+        detached: message.isDetached,
+        shared: false,
+        trusted: msg(
+            'Message trusted via the supplied certificate.',
+            'Die Nachricht ist über das angegebene Zertifikat vertrauenswürdig.'
+        ),
+        untrusted: msg('Message not trusted.', 'Die Nachricht ist nicht vertrauenswürdig.'),
+        verify: (key) => message.verify(key, options),
+        verifyChain: (anchors, chainOptions) => message.verifyWithCertificateChain(anchors, chainOptions),
+    });
+}
 
-    if (message.isDetached && options.detachedPayload == null) {
+/**
+ * Checks one signer against the certificate chain it carries, or else against
+ * the keys supplied.
+ */
+function checkSigner(entry: Signature, supplied: SuppliedKeys, options: VerifyOptions, signer: Signer) {
+    if (signer.detached && options.detachedPayload == null) {
         entry.lines.push(
             pending(
                 msg(
@@ -191,7 +221,7 @@ function checkSign1(message: CoseSign1, path: string, supplied: SuppliedKeys, op
 
     let chain;
     try {
-        chain = message.certificateChain;
+        chain = signer.source.certificateChain;
     } catch (error) {
         entry.lines.push(
             failed(
@@ -206,8 +236,19 @@ function checkSign1(message: CoseSign1, path: string, supplied: SuppliedKeys, op
 
     const anchors = supplied.keys.map((key) => key.anchor).filter((anchor) => anchor !== null);
     if (!chain || !anchors.length) {
-        const line = checkWithSuppliedKeys(supplied, message.keyIdentifier, (key) => message.verify(key, options));
-        if (line) entry.lines.push(line);
+        const line = checkWithSuppliedKeys(supplied, signer.source.keyIdentifier, signer.verify);
+        // The certificate already says whose signature this is. With several
+        // signers, a key that does not match it is most likely another one's.
+        if (line?.kind === 'error' && chain && signer.shared)
+            entry.lines.push(
+                pending(
+                    msg(
+                        'None of the keys you supplied belongs to this signature. They may be for another signer.',
+                        'Keiner der angegebenen Schlüssel gehört zu dieser Signatur. Er kann zu einer anderen Signatur der Nachricht gehören.'
+                    )
+                )
+            );
+        else if (line) entry.lines.push(line);
     }
 
     if (!chain) {
@@ -220,15 +261,15 @@ function checkSign1(message: CoseSign1, path: string, supplied: SuppliedKeys, op
     // as the only way a certificate-backed message can become trusted.
     const at = new Date();
     const validation = anchors.length ? chain.validate(anchors, { at }) : null;
-    const binding = validation?.verified ? message.verifyWithCertificateChain(anchors, { at, ...options }) : null;
-    const signature = binding?.verified ? binding : message.verify(chain.publicKey(), options);
-    const signer = chain.endEntity;
+    const binding = validation?.verified ? signer.verifyChain(anchors, { at, ...options }) : null;
+    const signature = binding?.verified ? binding : signer.verify(chain.publicKey());
+    const certificate = chain.endEntity;
     entry.lines.push(
         signature.verified
             ? passed(
                   msg(
-                      `Signature valid for the embedded certificate (x5chain) · ${signer.subject} · ${formatDate(signer.notBefore)} to ${formatDate(signer.notAfter)}`,
-                      `Signatur für das eingebettete Zertifikat gültig (x5chain) · ${signer.subject} · ${formatDate(signer.notBefore)} bis ${formatDate(signer.notAfter)}`
+                      `Signature valid for the embedded certificate (x5chain) · ${certificate.subject} · ${formatDate(certificate.notBefore)} to ${formatDate(certificate.notAfter)}`,
+                      `Signatur für das eingebettete Zertifikat gültig (x5chain) · ${certificate.subject} · ${formatDate(certificate.notBefore)} bis ${formatDate(certificate.notAfter)}`
                   )
               )
             : failed(
@@ -276,17 +317,11 @@ function checkSign1(message: CoseSign1, path: string, supplied: SuppliedKeys, op
         entry.trustFailure = signature.verified && !binding?.verified;
         entry.lines.push(
             binding?.verified
-                ? passed(
-                      msg(
-                          'Message trusted via the supplied certificate.',
-                          'Die Nachricht ist über das angegebene Zertifikat vertrauenswürdig.'
-                      )
-                  )
+                ? passed(signer.trusted)
                 : failed(
                       msg(
-                          'Message not trusted.' + (signature.verified && binding ? ' ' + binding.reason : ''),
-                          'Die Nachricht ist nicht vertrauenswürdig.' +
-                              (signature.verified && binding ? ' ' + binding.reason : '')
+                          signer.untrusted.en + (signature.verified && binding ? ' ' + binding.reason : ''),
+                          signer.untrusted.de + (signature.verified && binding ? ' ' + binding.reason : '')
                       )
                   )
         );
@@ -296,7 +331,7 @@ function checkSign1(message: CoseSign1, path: string, supplied: SuppliedKeys, op
         // already passed every other check, so only that one can fail here.
         if (
             binding?.verified &&
-            !message.verifyWithCertificateChain(anchors, { at, ...options, requireProtectedCertificate: true }).verified
+            !signer.verifyChain(anchors, { at, ...options, requireProtectedCertificate: true }).verified
         )
             entry.lines.push({
                 kind: 'warn',
@@ -434,22 +469,20 @@ function checkSign(message: CoseSign, path: string, supplied: SuppliedKeys, rema
             title: signatureTitle(msg('COSE_Sign', 'COSE_Sign'), signature.algorithm?.name, signature.keyIdentifier),
             lines: [],
         };
-        if (message.isDetached && options.detachedPayload == null)
-            entry.lines.push(
-                pending(
-                    msg(
-                        'The payload is detached — import the original payload to verify this signature.',
-                        'Importieren Sie die externen Originalnutzdaten, um diese Signatur zu prüfen.'
-                    )
-                )
-            );
-        else
-            entry.lines.push(
-                checkWithSuppliedKeys(supplied, signature.keyIdentifier, (key) =>
-                    message.verify(signature, key, options)
-                ) ?? pending(NO_KEY)
-            );
-        return entry;
+        // A success vouches for this one signature, not for the whole message.
+        return checkSigner(entry, supplied, options, {
+            source: signature,
+            detached: message.isDetached,
+            shared: message.signatures.length > 1,
+            trusted: msg(
+                'Signature trusted via the supplied certificate.',
+                'Die Signatur ist über das angegebene Zertifikat vertrauenswürdig.'
+            ),
+            untrusted: msg('Signature not trusted.', 'Die Signatur ist nicht vertrauenswürdig.'),
+            verify: (key) => message.verify(signature, key, options),
+            verifyChain: (anchors, chainOptions) =>
+                message.verifyWithCertificateChain(signature, anchors, chainOptions),
+        });
     });
 }
 
