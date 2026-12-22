@@ -1,0 +1,94 @@
+# Metrological CBOR Validator
+
+This guide applies to the whole repository. Read `README.md` for user-facing
+behaviour, processing limits and the report format. The app runs entirely
+in the browser. Keep documents, payloads, verification keys and results local.
+
+## Set up and run
+
+Use Node.js 24.11.0 or newer and npm from the repository root.
+
+```sh
+npm ci
+npx playwright install chromium
+npm run verify
+```
+
+- `npm run build` checks both TypeScript projects and builds the page.
+  `npm run serve` serves the built files at http://localhost:8137/.
+  Use HTTP for local testing so the validation worker can load.
+- `npm run watch` rebuilds on edits. Run `npm run typecheck` separately
+  when using watch mode.
+- Edit source files. Keep generated output in `dist/`, `coverage/`,
+  `playwright-report/` and `test-results/` out of commits.
+
+## Where to make changes
+
+| Area | Entry points |
+| --- | --- |
+| Page and worker startup | `src/index.ts` selects the environment. Both run the same bundle. |
+| Editor, imports, cancellation and exports | `src/app.ts`, `src/results.ts` |
+| Request and response types | `src/model.ts`, `src/worker.ts` |
+| Decoding, encoding and verdicts | `src/validation.ts`, `src/conversion.ts`, `src/json.ts` |
+| Limits and embedded documents | `src/limits.ts`, `src/content.ts` |
+| Measurements and COSE verification | `src/readings.ts`, `src/signatures.ts` |
+| Byte positions and linked selections | `src/offsets.ts`, `src/tree.ts`, `src/inspector.ts` |
+| Diagnostics and reports | `src/errors.ts`, `src/report.ts`, `schemas/validation-report-v1.schema.json` |
+
+Use strict, erasable TypeScript in `src/`, explicit `.ts` extensions for
+local imports and `import type` for types. Node tests load the same sources
+directly. Keep the worker import graph free of DOM dependencies and its
+messages compatible with structured cloning. Keep tooling and tests in
+their existing module formats. Follow `.prettierrc.json` and `eslint.config.mjs`.
+
+## Behaviour to preserve
+
+- Delegate CBOR and metrological conversions to `@vanaheimr/metrological-cbor`
+  and signature and certificate operations to `@vanaheimr/cose`. Preserve
+  number tokens when encoding JSON. A round trip through JavaScript numbers
+  can lose precision or decimal scale.
+- Retain the original bytes for downloads, signature verification and offsets.
+  Keep deterministic re-encoding separate. Byte ranges use a zero-based,
+  exclusive end internally and an inclusive end in the UI. Embedded data
+  may span multiple chunks. Map offsets back to the original input and
+  leave the location null when it cannot be established.
+- Keep input, nesting, item, output and time limits effective across embedded
+  content and fallback conversions. Propagate limit errors. Ignore replies
+  from superseded workers and stale file reads.
+- Distinguish document validity, signature verification and certificate
+  trust. Only supplied trust anchors establish trust. Use the exact imported
+  bytes for detached payloads. Test missing and mismatched inputs.
+- Update English and German together. Static text uses `data-de` and related
+  attributes in `src/index.html`. For dynamic text use `msg` from `src/i18n.ts`
+  with `setText` or `h`. Check accessible names, keyboard navigation and
+  switching languages with a document open. Preserve user data and English
+  report fields. Treat user-controlled content as text.
+- Keep report serialization explicit. Exclude raw documents, payloads and
+  key material. Current exports include `diagnostics`. The v1 schema also
+  accepts older reports without this field. Check changes against the schema,
+  `tests/report-schema.test.mjs` and the browser download tests.
+  `npm run validate:report -- path/to/report.json` checks the report format.
+
+## Verification
+
+- `npm run test:unit` runs the Node tests. Add a regression case for changed
+  validation, conversion, offset or report behaviour.
+- `npm test` runs Playwright against the existing build. Rebuild first.
+  Add user-visible scenarios to `tests/validator.spec.mjs`. Its page fixture
+  checks runtime errors and collects counters during coverage runs.
+- `npm run verify` runs lint, formatting checks, unit tests, the typed build,
+  the distribution check and Playwright. The default browser is Chromium.
+  To match the nightly browser matrix, install the other engines with
+  `npx playwright install firefox webkit` and set `BROWSERS=all` for that run.
+- `npm run coverage` is a separate CI check. It combines Node, Chromium
+  and worker coverage using a temporary instrumented build. Inspect
+  `coverage/index.html` and the thresholds in `scripts/check-coverage.mjs`.
+  Run it separately from Playwright because both use the same test output.
+- For dependency changes, update `package.json` and `package-lock.json`
+  together. Check `npm ci`, `npm audit` and
+  `npm ls @vanaheimr/cose @vanaheimr/metrological-cbor`. COSE re-exports
+  the codec's error class. Keep one resolved codec instance and reassess
+  the scoped npm override when either package changes.
+- Preserve the three-file deployment contract enforced by
+  `scripts/check-dist.mjs`. The output consists of `index.html`, `styles.css`
+  and `validator.js` with bundled license notices. Keep runtime assets local.
