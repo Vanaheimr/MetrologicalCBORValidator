@@ -87,8 +87,8 @@ their existing module formats. Follow `.prettierrc.json` and `eslint.config.mjs`
 - For dependency changes, update `package.json` and `package-lock.json`
   together. Check `npm ci`, `npm audit` and
   `npm ls @vanaheimr/cose @vanaheimr/metrological-cbor`. COSE re-exports
-  the codec's error class. Keep one resolved codec instance and reassess
-  the scoped npm override when either package changes.
+  the codec's error class. Keep the packages on compatible version ranges
+  and verify that npm resolves a single codec instance.
 - Preserve the three-file deployment contract enforced by
   `scripts/check-dist.mjs`. The output consists of `index.html`, `styles.css`
   and `validator.js` with bundled license notices. Keep runtime assets local.

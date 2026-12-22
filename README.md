@@ -201,9 +201,9 @@ does not determine whether the document is valid.
 
 Use Node.js 24.11.0 or newer with npm.
 
-The npm override keeps the application and COSE 0.17.0 on one copy of
-`@vanaheimr/metrological-cbor`. Remove it when the installed COSE release
-accepts the same codec range. Check with `npm ls @vanaheimr/metrological-cbor`.
+The validator and COSE share one copy of `@vanaheimr/metrological-cbor`
+so both use the same CBOR error class. After updating either library,
+check with `npm ls @vanaheimr/cose @vanaheimr/metrological-cbor`.
 
 ```
 npm ci
