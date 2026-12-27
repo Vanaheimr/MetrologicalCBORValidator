@@ -2,6 +2,11 @@
 <html lang="en">
     <head>
         <meta charset="utf-8" />
+        <!-- The page needs nothing but its own two files, so nothing else is allowed. -->
+        <meta
+            http-equiv="Content-Security-Policy"
+            content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'"
+        />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         <meta
@@ -153,6 +158,8 @@
             </section>
 
             <section id="results" hidden>
+                <div class="panel" id="notices" hidden></div>
+
                 <div class="panel" id="readingsPanel" hidden>
                     <div class="panel-head">
                         <h2 data-de="Messwerte">Metrological readings</h2>

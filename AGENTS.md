@@ -58,6 +58,10 @@ their existing module formats. Follow `.prettierrc.json` and `eslint.config.mjs`
 - Distinguish document validity, signature verification and certificate
   trust. Only supplied trust anchors establish trust. Use the exact imported
   bytes for detached payloads. Test missing and mismatched inputs.
+- A green verdict means that nothing was left open. Report unverified COSE
+  structures as unchecked signatures or notices with a warning diagnostic.
+- Keep the Content Security Policy in `src/index.html` free of other hosts
+  and inline code. `scripts/serve.mjs` sends the same policy as a header.
 - Update English and German together. Static text uses `data-de` and related
   attributes in `src/index.html`. For dynamic text use `msg` from `src/i18n.ts`
   with `setText` or `h`. Check accessible names, keyboard navigation and
@@ -70,6 +74,8 @@ their existing module formats. Follow `.prettierrc.json` and `eslint.config.mjs`
   `npm run validate:report -- path/to/report.json` checks the report format.
 
 ## Verification
+
+Record user-visible changes under `Unreleased` in `CHANGELOG.md`.
 
 - `npm run test:unit` runs the Node tests. Add a regression case for changed
   validation, conversion, offset or report behaviour.

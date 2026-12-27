@@ -99,7 +99,27 @@ item's byte offset in the original document.
 
 Each signature needs its own matching key or certificate. A malformed
 verification key causes an error verdict. A signature that could not be
-checked remains unchecked. Unsigned documents ignore the key field.
+checked remains unchecked and turns the verdict into a warning
+(`WARN_COSE_SIGNATURE_UNCHECKED`), so a green verdict means that nothing was
+left open. Unsigned documents ignore the key field.
+
+Several people may sign one message. A supplied key that cannot belong to a
+signature leaves it unchecked instead of failing it. That is the case when
+its algorithm or curve differs, when it verified the signature of another
+signer, or when it is the certificate of a certificate authority. A key
+with the key identifier of the signature always counts, and signatures with
+the same key identifier count as those of one signer.
+
+The page names what it does not check instead of passing over it:
+
+- countersignatures on a COSE_Sign message, on one of its signatures or on
+  another countersignature, and all abbreviated countersignatures are listed
+  as unchecked signatures,
+- COSE_Mac0, COSE_Mac, COSE_Encrypt0 and COSE_Encrypt messages get the warning
+  `WARN_COSE_NOT_CHECKED`, because the page verifies no authentication tags
+  and decrypts nothing,
+- arrays that look like a COSE_Sign1, COSE_Mac0 or COSE_Sign message without
+  its CBOR tag get the warning `WARN_COSE_UNTAGGED`.
 
 For a detached COSE_Sign1 or COSE_Sign, select the exact original payload
 file in **Signatures**. One file applies to all detached signatures and
@@ -165,6 +185,10 @@ its own. Trust in one signature says nothing about the others. A chain in
 the header of the message body names no signer and is ignored. When signers
 have different issuers, supply one trusted certificate for each of them.
 
+A countersignature may carry a certificate too. The page checks it against
+that certificate but does not validate the chain, so its trust stays
+unchecked. Supply the countersigner's own certificate to verify with it.
+
 A `crit` header may name `x5chain` or `x5t`. The page meets that demand
 without a trusted certificate too, because it reads the chain either way. A
 critical `x5t` also has to match the certificate. Otherwise the signature
@@ -199,8 +223,9 @@ Expand **Processing limits** to set the UTF-8 size of the pasted text
 also fit, including tags introduced by reading detection. Embedded CBOR
 shares the depth and item budgets of its parent.
 
-Each run permits 10,000 data items, 1,000 readings, 256 signatures and
-64 KiB of verification keys. Embedded byte strings decoded as CBOR have
+Each run permits 10,000 data items, 1,000 readings, 256 signatures, 256
+unchecked COSE messages and 64 KiB of verification keys. A single COSE_Sign
+message may use the whole signature budget. Embedded byte strings decoded as CBOR have
 a combined 2 MiB budget. Generated text and markup are each limited to
 2,097,152 characters. The codec also applies this budget during JSON
 conversion. A limit error stops conversion before the extended JSON fallback.
@@ -235,13 +260,27 @@ dist/validator.js
 
 Serve the three files together over HTTP or HTTPS. The page loads
 `validator.js` again as a same-origin Web Worker for decoding, conversion
-and signature verification. Allow same-origin workers if your host sets
-a Content Security Policy. Opening the HTML directly via `file://` can
+and signature verification. Opening the HTML directly via `file://` can
 block the worker. There is no backend. Because the page is only those three files, the
 copyright and license notices of everything bundled into `validator.js` —
 the Vanaheimr packages (Apache-2.0) and the `@noble` cryptography (MIT) — are
 generated into its head at build time, from the LICENSE and NOTICE files of
 exactly the packages webpack bundled.
+
+### Content Security Policy
+
+`index.html` contains a policy that allows the page's own script, worker and
+stylesheet and nothing else. The browser refuses every other connection of
+the page, including uploads. A worker does not inherit this policy. It obeys
+the HTTP header sent with `validator.js`. Send the same policy with all three
+files to cover the worker and to keep other sites from framing the page:
+
+```
+Content-Security-Policy: default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'
+```
+
+`npm run serve` sends this header. A stricter policy of your own must still
+allow same-origin workers.
 
 `npm run watch` rebuilds on change during development, and `npm run serve`
 serves `dist/` at http://localhost:8137/ the way a web server would.
@@ -276,7 +315,7 @@ types. `validation.ts` coordinates decoding, readings and signature checks.
 through `results.ts`, `tree.ts` and `inspector.ts`.
 
 After building, `verify` checks that `dist/` holds exactly the three deployable files,
-loads nothing from another host and carries its license notices, and then drives the built page in a real
+loads nothing from another host, sets its Content Security Policy and carries its license notices, and then drives the built page in a real
 browser with [Playwright](https://playwright.dev): the worked examples of the
 codec's README decode to the readings they document, malformed and
 non-deterministic CBOR is refused or flagged, a tag 44252 that is not a valid

@@ -54,6 +54,14 @@ export interface Signature {
     diagnostic?: Diagnostic;
 }
 
+/** A COSE structure this page recognizes but does not verify. */
+export interface Notice {
+    name: Message;
+    path: string;
+    text: Message;
+    diagnostic: Diagnostic;
+}
+
 export type Reading = {
     path: string;
     text: string;
@@ -85,6 +93,7 @@ export interface ValidationResult {
     comparison: Comparison;
     readings: Reading[];
     signatures: Signature[];
+    notices: Notice[];
     verification: VerificationInfo;
     verdict: Verdict;
     diag: string;

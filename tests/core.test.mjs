@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CborError, decode, hexToBytes, bytesToHex } from '@vanaheimr/metrological-cbor';
+import { CborError, cbor, decode, encode, hexToBytes, bytesToHex } from '@vanaheimr/metrological-cbor';
 import { CborError as CoseCborError } from '@vanaheimr/cose';
 import { prepareJson } from '../src/json.ts';
 import { parseBinaryInput, compareEncoding, formatScaled, jsonTag, validateFileSize } from '../src/conversion.ts';
@@ -20,9 +20,21 @@ import {
     otherThumbprint,
     withCriticalCertificate,
     signWithCriticalCertificate,
+    withCountersignature,
+    withHeader,
+    signWithHeader,
 } from './fixtures/unprotected-certificate.mjs';
 import { buildExamples } from '../src/examples.ts';
-import { CoseSign1, label } from '@vanaheimr/cose';
+import {
+    CoseSign,
+    CoseSign1,
+    CoseSignature,
+    CoseMac0,
+    CoseKey,
+    CoseAlgorithms,
+    CoseHeaders,
+    label,
+} from '@vanaheimr/cose';
 
 const request = {
     mode: 'decode',
@@ -114,6 +126,7 @@ test('reading diagnostics use physical offsets across chunk headers and retain e
         result.diagnostics.map((d) => [d.code, d.path, d.byteOffset, d.location]),
         [
             ['ERR_UNIT_ID_RESERVED', '$ » payload[0]', 8, 'item'],
+            ['WARN_COSE_SIGNATURE_UNCHECKED', '$', 0, 'item'],
             ['ERR_CBOR_INDEFINITE_LENGTH', null, 4, 'byte'],
         ]
     );
@@ -190,7 +203,10 @@ test('each COSE_Sign signer is checked against the certificate chain it carries'
     assert.equal(embedded.verdict.kind, 'warn');
     assert.deepEqual(
         embedded.diagnostics.map((d) => [d.code, d.path]),
-        [['WARN_COSE_TRUST_UNCHECKED', '$.signatures[0]']]
+        [
+            ['WARN_COSE_TRUST_UNCHECKED', '$.signatures[0]'],
+            ['WARN_COSE_SIGNATURE_UNCHECKED', '$.signatures[1]'],
+        ]
     );
     assert.ok(embedded.diagnostics[0].byteOffset > 0);
 
@@ -278,6 +294,209 @@ test('a crit that names the certificate is met by reading it, with or without a 
         assert.notEqual(result.signatures[0].trust, 'trusted');
         assert.match(result.signatures[0].lines[0].text.en, /demands that 'x5chain' be understood/);
     }
+});
+
+const certificateExample = () =>
+    CoseSign1.parse(
+        hexToBytes(buildExamples().decode.find((entry) => entry.label.en === 'COSE with certificate').value)
+    );
+const codes = (result) => result.diagnostics.map((d) => [d.severity, d.code, d.path]);
+const lineKinds = (result) => result.signatures.map((entry) => entry.lines.map((line) => line.kind));
+const operatorKey = bytesToHex(secondSigner.publicKey().toBytes());
+
+test('a signature that was not checked keeps the verdict from being green', () => {
+    const signed = CoseSign1.sign(new Uint8Array([0xa0]), secondSigner);
+    const text = bytesToHex(signed.toBytes());
+
+    const without = handleRequest({ ...request, text });
+    assert.equal(without.verdict.kind, 'warn');
+    assert.match(without.verdict.message.en, / · 1 signature not checked$/);
+    assert.match(without.verdict.message.de, / · 1 Signatur nicht geprüft$/);
+    assert.deepEqual(codes(without), [['warning', 'WARN_COSE_SIGNATURE_UNCHECKED', '$']]);
+
+    const checked = handleRequest({ ...request, text, keyText: operatorKey });
+    assert.equal(checked.verdict.kind, 'ok');
+    assert.deepEqual(checked.diagnostics, []);
+
+    const both = bytesToHex(withTwoSigners(certificateExample()).toBytes());
+    const one = handleRequest({ ...request, text: both, keyText: certificatePem(certificateExample()) });
+    assert.equal(one.verdict.kind, 'warn');
+    assert.match(one.verdict.message.en, /1 signature verified .* 1 signature not checked/);
+});
+
+test('countersignatures that cannot be verified are listed as unchecked', () => {
+    const forged = cbor.array([cbor.bytes(new Uint8Array()), cbor.map([]), cbor.bytes(new Uint8Array(64))]);
+    const signed = CoseSign1.sign(new Uint8Array([0xa0]), secondSigner);
+    const several = CoseSign.sign(new Uint8Array([0xa0]), secondSigner);
+    const nested = cbor.array([
+        cbor.bytes(new Uint8Array()),
+        cbor.map([[label(11), forged]]),
+        cbor.bytes(new Uint8Array(64)),
+    ]);
+    for (const [message, paths] of [
+        [withHeader(signed, 12, cbor.bytes(new Uint8Array(64))), ['$[1][12]']],
+        [withHeader(signed, 9, cbor.bytes(new Uint8Array(64))), ['$[1][9]']],
+        [signWithHeader(several, 'signer', 11, forged), ['$.signatures[0][1][11]']],
+        [signWithHeader(several, 'body', 7, forged), ['$[1][7]']],
+        [signWithHeader(several, 'body', 11, cbor.array([forged, forged])), ['$[1][11][0]', '$[1][11][1]']],
+        [withHeader(signed, 11, nested), ['$[1][11]', '$[1][11][1][11]']],
+    ]) {
+        const result = handleRequest({ ...request, text: bytesToHex(message.toBytes()), keyText: operatorKey });
+        const [first, ...others] = result.signatures;
+        assert.equal(isVerified(first), true);
+        assert.deepEqual(
+            others.map((entry) => entry.path),
+            paths
+        );
+        assert.equal(others.some(isVerified), false);
+        assert.notEqual(result.verdict.kind, 'ok');
+        for (const entry of others) assert.ok(entry.diagnostic.byteOffset > 0);
+    }
+});
+
+test('the key of one signer does not refute a countersignature', () => {
+    const example = certificateExample();
+    const meter = bytesToHex(meterKey().toBytes());
+    const plain = bytesToHex(withCountersignature(example, { chain: false }).toBytes());
+    const check = (text, ...keys) => handleRequest({ ...request, text, keyText: keys.join('\n') });
+
+    // Neither has a key identifier in common, and the algorithms differ.
+    const one = check(plain, operatorKey);
+    assert.deepEqual(lineKinds(one), [['ok'], ['idle']]);
+    assert.match(one.signatures[1].lines[0].text.en, /may be for another signer/);
+    assert.equal(one.verdict.kind, 'warn');
+    assert.deepEqual(lineKinds(check(plain, operatorKey, meter)), [['ok'], ['ok']]);
+
+    // With the right key a changed countersignature is still an error.
+    const changed = withCountersignature(example, { chain: false });
+    const [counter] = changed.countersignatures;
+    const broken = Uint8Array.from(counter.signature);
+    broken[10] ^= 1;
+    const text = bytesToHex(
+        withHeader(
+            changed,
+            11,
+            new CoseSignature(counter.protectedHeaderBytes, CoseHeaders.create(), broken).toCbor()
+        ).toBytes()
+    );
+    assert.deepEqual(lineKinds(check(text, operatorKey, meter)), [['ok'], ['error']]);
+    assert.equal(check(text, operatorKey, meter).verdict.kind, 'error');
+
+    // Two signers of the same algorithm: a key that proved one is not held against the other.
+    const twin = CoseKey.fromPrivateScalar(meterKey().curve, new Uint8Array(32).fill(9), {
+        algorithm: CoseAlgorithms.ESP256,
+    });
+    const twins = CoseSign.sign(new Uint8Array([0xa0]), twin).addSignature(
+        CoseKey.fromPrivateScalar(meterKey().curve, new Uint8Array(32).fill(8), { algorithm: CoseAlgorithms.ESP256 })
+    );
+    const result = check(bytesToHex(twins.toBytes()), bytesToHex(twin.publicKey().toBytes()));
+    assert.deepEqual(lineKinds(result), [['ok'], ['idle']]);
+
+    // One signer who signed twice under one key identifier has to answer for both.
+    const named = new Uint8Array([49]);
+    const pair = CoseSign.sign(new Uint8Array([0xa0]), twin, { keyIdentifier: named }).addSignature(twin, {
+        keyIdentifier: named,
+    });
+    const [intact, spoiled] = pair.signatures;
+    const wrong = Uint8Array.from(spoiled.signature);
+    wrong[10] ^= 1;
+    const half = new CoseSign(pair.protectedHeaderBytes, pair.unprotectedHeader, pair.payload, [
+        intact,
+        new CoseSignature(spoiled.protectedHeaderBytes, spoiled.unprotectedHeader, wrong),
+    ]);
+    const answered = check(bytesToHex(half.toBytes()), bytesToHex(twin.publicKey().toBytes()));
+    assert.deepEqual(lineKinds(answered), [['ok'], ['error']]);
+
+    // One that proves neither may be the right key for a changed message.
+    const stranger = CoseKey.fromPrivateScalar(meterKey().curve, new Uint8Array(32).fill(5), {
+        algorithm: CoseAlgorithms.ESP256,
+    });
+    const refuted = check(bytesToHex(twins.toBytes()), bytesToHex(stranger.publicKey().toBytes()));
+    assert.deepEqual(lineKinds(refuted), [['error'], ['error']]);
+});
+
+test('a countersignature is checked against the certificate it carries, without trusting it', () => {
+    const example = certificateExample();
+    const text = bytesToHex(withCountersignature(example).toBytes());
+    const embedded = handleRequest({ ...request, text, keyText: operatorKey });
+    assert.deepEqual(lineKinds(embedded), [['ok'], ['idle', 'ok', 'idle', 'warn']]);
+    assert.equal(embedded.signatures[1].trust, 'unchecked');
+    assert.match(embedded.signatures[1].lines[2].text.en, /does not validate chains of countersignatures/);
+    assert.equal(embedded.verdict.kind, 'warn');
+
+    // The countersigner's own certificate is a key like any other.
+    const supplied = handleRequest({ ...request, text, keyText: `${operatorKey}\n${certificatePem(example)}` });
+    assert.deepEqual(lineKinds(supplied), [['ok'], ['ok']]);
+    assert.equal(supplied.signatures[1].trust, undefined);
+    assert.equal(supplied.verdict.kind, 'ok');
+
+    const broken = withCountersignature(example);
+    const changed = new CoseSign1(
+        broken.protectedHeaderBytes,
+        broken.unprotectedHeader,
+        new Uint8Array([0xa0]),
+        broken.signature
+    );
+    const failed = handleRequest({ ...request, text: bytesToHex(changed.toBytes()) });
+    assert.equal(failed.signatures[1].lines[0].kind, 'error');
+    assert.equal(failed.verdict.kind, 'error');
+});
+
+test('COSE messages without a check are named instead of passed over', () => {
+    const secret = CoseKey.fromSymmetricKey(new Uint8Array(32).fill(1), { algorithm: CoseAlgorithms.HMAC256_256 });
+    const mac = CoseMac0.create(new Uint8Array([0xa0]), secret).toCbor();
+    const encrypted = cbor.tag(
+        16n,
+        cbor.array([cbor.bytes(hexToBytes('A10101')), cbor.map([]), cbor.bytes(new Uint8Array(20))])
+    );
+    const signed = CoseSign1.sign(new Uint8Array([0xa0]), secondSigner).toCbor().value;
+    const several = CoseSign.sign(new Uint8Array([0xa0]), secondSigner).toCbor().value;
+    const check = (value) => handleRequest({ ...request, text: bytesToHex(encode(value)) });
+
+    for (const [value, code, summary] of [
+        [mac, 'WARN_COSE_NOT_CHECKED', /COSE_Mac0 not checked$/],
+        [encrypted, 'WARN_COSE_NOT_CHECKED', /COSE_Encrypt0 not checked$/],
+        [signed, 'WARN_COSE_UNTAGGED', /untagged COSE message not checked$/],
+        [several, 'WARN_COSE_UNTAGGED', /untagged COSE message not checked$/],
+    ]) {
+        const result = check(value);
+        assert.equal(result.verdict.kind, 'warn');
+        assert.match(result.verdict.message.en, summary);
+        assert.deepEqual(codes(result), [['warning', code, '$']]);
+        assert.deepEqual(result.signatures, []);
+    }
+
+    // Names are listed once. An array that only resembles a message names no algorithm.
+    assert.match(check(cbor.array([mac, mac, encrypted])).verdict.message.en, /COSE_Mac0, COSE_Encrypt0 not checked$/);
+    const bytes = cbor.bytes(new Uint8Array([1]));
+    assert.deepEqual(check(cbor.array([bytes, cbor.map([]), bytes, bytes])).diagnostics, []);
+    assert.equal(check(cbor.array(Array(257).fill(encrypted))).diagnostics[0].code, 'ERR_PROCESSING_LIMIT');
+});
+
+test('one message may use the whole signature budget and exceeding it is a limit, not a bad signature', () => {
+    const single = CoseSign.sign(new Uint8Array([0xa0]), secondSigner);
+    const repeated = (count) =>
+        bytesToHex(
+            new CoseSign(
+                single.protectedHeaderBytes,
+                single.unprotectedHeader,
+                single.payload,
+                Array(count).fill(single.signatures[0])
+            ).toBytes()
+        );
+    const full = handleRequest({ ...request, text: repeated(256) });
+    assert.equal(full.signatures.length, 256);
+    assert.deepEqual([...new Set(full.signatures.map((entry) => entry.lines[0].kind))], ['idle']);
+    const checked = handleRequest({ ...request, text: repeated(65), keyText: operatorKey });
+    assert.equal(checked.verdict.kind, 'ok');
+    assert.match(checked.verdict.message.en, /65 signatures verified/);
+
+    const over = handleRequest({ ...request, text: repeated(257) });
+    assert.match(over.error, /Processing limit exceeded. More than 256 signatures/);
+    assert.deepEqual(
+        over.diagnostics.map((d) => [d.source, d.code]),
+        [['limit', 'ERR_PROCESSING_LIMIT']]
+    );
 });
 
 function inspect(hex) {

@@ -1,5 +1,6 @@
 import type {
     Diagnostic,
+    Notice,
     Reading,
     Signature,
     Status,
@@ -73,6 +74,23 @@ function renderReadings(readings: Reading[], jump: Jump) {
             )
         );
     }
+}
+
+// COSE structures without a check would otherwise pass for confirmed ones.
+function renderNotices(notices: Notice[], jump: Jump) {
+    $('notices').hidden = notices.length === 0;
+    $('notices').replaceChildren(
+        ...notices.map((notice) =>
+            h(
+                'p',
+                'notice',
+                h('span', 'sig-icon', '△'),
+                h('span', null, notice.text),
+                h('span', 'sig-path', notice.path),
+                jumpButton(notice.diagnostic, jump)
+            )
+        )
+    );
 }
 
 function renderSignatures(signatures: Signature[], verification: VerificationInfo, jump: Jump) {
@@ -172,6 +190,7 @@ export function showFailure(result: ValidationError) {
     outputs.hex = bytesToHex(bytes);
     outputs.diag = outputs.json = '';
     const jump = inspectBytes(bytes, null, diagnostics);
+    renderNotices([], jump);
     renderReadings([], jump);
     renderSignatures([], { descriptions: [], error: null }, jump);
     const button = jumpButton(diagnostics[0], jump);
@@ -190,6 +209,7 @@ export function showResults(result: ValidationResult) {
     $('downloadCbor').onclick = () => download('document.cbor', result.bytes, 'application/cbor');
     $('detached').hidden = !signatures.some((entry) => entry.detached);
 
+    renderNotices(result.notices, jump);
     renderReadings(readings, jump);
     renderSignatures(signatures, verification, jump);
 

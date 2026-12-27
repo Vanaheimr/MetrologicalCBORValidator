@@ -22,6 +22,7 @@ const tags = {
     downloadCbor: 'button',
     exportReport: 'button',
     results: 'section',
+    notices: 'div',
     readingsPanel: 'div',
     readingsMeta: 'span',
     readingChips: 'div',

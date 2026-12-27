@@ -26,6 +26,19 @@ if (!/<script[^>]+src="validator\.js"/.test(html)) failures.push('index.html doe
 for (const [, attribute, url] of html.matchAll(/<(?:script|link)\b[^>]*\b(src|href)="([^"]+)"/g))
     if (/^(https?:)?\/\//i.test(url)) failures.push(`index.html loads ${attribute}="${url}" from another host`);
 
+// The page promises to upload nothing. Its policy makes the browser enforce
+// that, but only for what follows it in the document.
+const policy = /<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]+)"/.exec(html);
+if (!policy) failures.push('index.html has no Content Security Policy');
+else {
+    const directives = policy[1].split(';').map((directive) => directive.trim());
+    for (const required of ["default-src 'none'", "script-src 'self'", "connect-src 'none'", "form-action 'none'"])
+        if (!directives.includes(required)) failures.push(`the Content Security Policy lacks ${required}`);
+    if (/unsafe-|https?:|\*/.test(policy[1])) failures.push('the Content Security Policy allows more than this host');
+    if (html.search(/<(script|link)\b/) < policy.index)
+        failures.push('index.html loads a file before its Content Security Policy');
+}
+
 // The licence notices of the bundled packages travel only inside the bundle,
 // so a minifier setting that strips the banner would quietly break the
 // licences of everything the page ships.

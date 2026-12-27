@@ -874,6 +874,21 @@ textarea#verifyKey::placeholder {
 #sigPanel .panel-head {
     flex-wrap: wrap;
 }
+.notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 8px;
+    margin: 0;
+    padding: 8px 14px;
+    font-size: 0.85rem;
+    line-height: 1.45;
+    color: var(--warn-fg);
+    background: var(--warn-bg);
+}
+.notice + .notice {
+    border-top: 1px solid var(--warn-border);
+}
 .sig-warn {
     color: var(--warn-fg);
 }

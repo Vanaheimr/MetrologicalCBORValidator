@@ -1,0 +1,78 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+There is no tagged release yet. The version in `package.json` and in exported
+reports is 1.0.0 for every commit so far, so the entries before the first
+release are listed by date.
+
+## [Unreleased]
+
+### Added
+
+- COSE_Mac0, COSE_Mac, COSE_Encrypt0 and COSE_Encrypt messages get a warning
+  that they are not checked (`WARN_COSE_NOT_CHECKED`). So do arrays that look
+  like a COSE message without its tag (`WARN_COSE_UNTAGGED`).
+- Countersignatures the page cannot verify are listed as unchecked. These are
+  abbreviated ones and those on a COSE_Sign message, on one of its signatures
+  or on another countersignature. Before, the page did not mention them.
+- A countersignature that carries `x5chain` is checked against its certificate.
+  The chain is not validated, so its trust stays unchecked.
+- `index.html` has a Content Security Policy that refuses every connection of
+  the page to other hosts and every upload. The README names the header that
+  covers the worker as well.
+- `SECURITY.md` and this changelog.
+
+### Changed
+
+- **A signature that was not checked turns the verdict into a warning**, with
+  the diagnostic `WARN_COSE_SIGNATURE_UNCHECKED` and a count in the status line.
+  Before, such a document was green.
+- A supplied key that belongs to another signer of the same message leaves a
+  signature unchecked. Before, it counted as invalid.
+
+### Fixed
+
+- One COSE_Sign message can hold 256 signatures, as documented. Before, the
+  limit was 64, and a message above it was reported as an invalid signature.
+  Exceeding the limit is now reported as a limit.
+
+## Before the first release
+
+### 2026-12-22
+
+- A `crit` header that names `x5chain` or `x5t` is met without a trust anchor.
+- Every signer of a COSE_Sign message is checked against the certificate chain
+  it carries.
+- A trusted certificate that is not integrity protected gets the warning
+  `WARN_COSE_CERTIFICATE_UNPROTECTED`.
+- COSE 0.20.0 and metrological-cbor 0.15.0.
+
+- The content of tag 24 is validated, and readings keep their offsets in the
+  original file.
+
+### 2026-12-13 to 2026-12-14
+
+- Binary files can be opened, inspected byte by byte and downloaded.
+- Validation reports can be exported and follow a JSON Schema.
+- The page speaks English and German.
+- The sources are TypeScript, and validation runs in a web worker with limits.
+
+### 2026-11-02 to 2026-11-05
+
+- COSE_Sign1 and COSE_Sign signatures and the countersignatures of RFC 9338
+  and RFC 8152 are verified.
+- JSON numbers keep all their digits in both directions.
+- Readings show their standard uncertainty.
+
+### 2026-10-29
+
+- An invalid tag 44252 item fails the validation.
+- License notices of all bundled packages are part of `validator.js`.
+
+### 2026-08-22
+
+- First version.

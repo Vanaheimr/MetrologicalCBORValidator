@@ -1,0 +1,54 @@
+# Security Policy
+
+## Reporting a vulnerability
+
+Please report security issues privately to
+**achim.friedland@graphdefined.com**.
+
+Do not open a public issue for a vulnerability. Do not send real measurement
+records or private keys. A made-up document that shows the problem is enough.
+
+We aim to acknowledge a report within three working days and to ship a fix or
+a mitigation plan within 30 days.
+
+## Supported versions
+
+There is no tagged release yet. Only the current `master` receives fixes. If
+you host a copy of the page, build it again after an update.
+
+## What counts as a vulnerability here
+
+People use this page to decide whether to believe a signed measurement, and
+the documents they paste may come from somebody hostile. The following are
+security issues, not merely bugs:
+
+- **A verdict that says too much.** A changed message, a wrong key or an
+  untrusted certificate that is shown as verified or trusted, or a green
+  verdict although a signature was not checked.
+- **Data that leaves the browser.** Documents, payloads, keys and results stay
+  on the device. Any request that carries them elsewhere breaks that promise,
+  and so does an exported report with raw documents or key material.
+- **Code or markup in a document that the page runs or renders.** Everything in
+  a document is text.
+- **Input that gets around the limits.** Each run has limits for size, nesting,
+  items and output and ends after ten seconds.
+
+## What the page does not promise
+
+- It does not check revocation, and it validates certificates at the current
+  time. A chain leads only to the certificates you supply.
+- It does not verify MACs, decrypt messages or verify every kind of
+  countersignature. It says so with a warning.
+- Whoever serves the page can change it. Build it yourself or use a host you
+  trust. The [README](README.md#content-security-policy) names the HTTP header
+  that also covers the worker.
+
+## Where to report related issues
+
+- The CBOR codec:
+  [MetrologicalCBOR.TS](https://github.com/Vanaheimr/MetrologicalCBOR.TS/blob/master/SECURITY.md)
+- COSE and X.509:
+  [COSE.TS](https://github.com/Vanaheimr/COSE.TS/blob/master/SECURITY.md)
+- The cryptographic primitives: the `@noble` libraries
+
+If you are unsure where an issue belongs, report it here.

@@ -63,6 +63,42 @@ export function withTwoSigners(example, { protectedChain = true } = {}) {
     ]);
 }
 
+/** A COSE_Sign1 by the second signer, countersigned by the meter, with or without its chain. */
+export function withCountersignature(example, { chain = true } = {}) {
+    const message = CoseSign1.sign(example.payload, secondSigner).addCountersignature(exampleKey());
+    const [counter] = message.countersignatures;
+    const headers = chain ? [[label(HeaderLabel.x5Chain), example.certificateChain.toCbor()]] : [];
+    return withHeader(
+        message,
+        11,
+        cbor.array([cbor.bytes(counter.protectedHeaderBytes), cbor.map(headers), cbor.bytes(counter.signature)])
+    );
+}
+
+/** The same COSE_Sign1 with another parameter in its unprotected header, which no signature covers. */
+export const withHeader = (message, id, value) =>
+    new CoseSign1(
+        message.protectedHeaderBytes,
+        message.unprotectedHeader.set(label(id), value),
+        message.payload,
+        message.signature
+    );
+
+/** A COSE_Sign whose first signature or message body carries another unprotected parameter. */
+export function signWithHeader(message, where, id, value) {
+    const [first, ...others] = message.signatures;
+    const signer =
+        where === 'signer'
+            ? new CoseSignature(
+                  first.protectedHeaderBytes,
+                  first.unprotectedHeader.set(label(id), value),
+                  first.signature
+              )
+            : first;
+    const body = where === 'body' ? message.unprotectedHeader.set(label(id), value) : message.unprotectedHeader;
+    return new CoseSign(message.protectedHeaderBytes, body, message.payload, [signer, ...others]);
+}
+
 /** The public key of the example certificate as a COSE_Key, for the key field. */
 export const meterKey = () => exampleKey().publicKey();
 

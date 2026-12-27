@@ -409,9 +409,10 @@ test.describe('CBOR → JSON', () => {
         await expect(page.locator('#hexOut [data-byte="0"]')).toBeFocused();
         await expect(page.locator('#tree .selected')).toContainText('COSE_Sign1');
 
-        // Without a key nothing is claimed either way.
+        // Without a key nothing is claimed either way, and the page says so.
         await verifyKey(page).fill('');
-        await expect(status(page)).toHaveClass(/\bok\b/);
+        await expect(status(page)).toHaveClass(/\bwarn\b/);
+        await expect(status(page)).toContainText('1 signature not checked');
         await expect(signatures(page)).toHaveClass(/\bsig-pending\b/);
         await expect(signatures(page)).toContainText('Not checked: no key');
     });
@@ -444,7 +445,8 @@ test.describe('CBOR → JSON', () => {
         await expect(signatures(page).nth(1)).toContainText(
             'none of the keys you supplied has its key identifier, "operator-backend"'
         );
-        await expect(status(page)).toHaveClass(/\bok\b/);
+        await expect(status(page)).toHaveClass(/\bwarn\b/);
+        await expect(status(page)).toContainText('1 signature verified · 1 signature not checked');
 
         // A key that claims the countersigner's identifier and is not its key.
         const impostor = CoseKey.fromPrivateScalar(
@@ -679,6 +681,30 @@ test.describe('CBOR → JSON', () => {
         expect(failed.document.signatures[0]).toMatchObject({ status: 'failed', trust: 'failed' });
         await expect(status(page)).not.toContainText('signature does not verify');
         await expect(page.locator('#sigMeta')).not.toContainText('verified');
+    });
+
+    test('names COSE messages it does not check and shows where they are', async ({ page }) => {
+        // [COSE_Mac0, 1] with an HMAC 256/256 header and an empty map as its payload.
+        const tag = '00'.repeat(32);
+        await input(page).fill(`82D18443A10105A041A05820${tag}01`);
+        await expect(status(page)).toHaveClass(/\bwarn\b/);
+        await expect(status(page)).toContainText('COSE_Mac0 not checked');
+        const notice = page.locator('#notices .notice');
+        await expect(notice).toHaveCount(1);
+        await expect(notice).toContainText('does not verify authentication tags');
+        await notice.locator('.byte-jump').click();
+        await expect(page.locator('#hexOut [data-byte="1"]')).toBeFocused();
+        const report = JSON.parse((await download(page, 'exportReport')).data);
+        expect(report.diagnostics).toMatchObject([
+            { severity: 'warning', code: 'WARN_COSE_NOT_CHECKED', path: '$[0]', byteOffset: 1 },
+        ]);
+        await page.locator('#language').selectOption('de');
+        await expect(notice).toContainText('Diese Seite prüft keine Authentifizierungscodes.');
+        await expect(status(page)).toContainText('COSE_Mac0 nicht geprüft');
+
+        await input(page).fill('01');
+        await expect(status(page)).toHaveClass(/\bok\b/);
+        await expect(page.locator('#notices')).toBeHidden();
     });
 
     test('says which text in the key field is not a key', async ({ page }) => {
@@ -1178,6 +1204,28 @@ test.describe('binary files, byte inspector and reports', () => {
         await expect(page.locator('#dropHint')).toContainText(file.name);
         expect((await download(page, 'downloadCbor')).data.equals(buffer)).toBe(true);
     });
+});
+
+// The refused connection is a console error, which the page fixture would report.
+base('the browser refuses every connection of the page and of its worker', async ({ page, baseURL }) => {
+    await page.goto('/');
+    const blocked = await page.evaluate(async (url) => {
+        const violation = new Promise((resolve) =>
+            document.addEventListener('securitypolicyviolation', (event) => resolve(event.effectiveDirective), {
+                once: true,
+            })
+        );
+        const failed = await fetch(url).then(
+            () => false,
+            () => true
+        );
+        return { failed, directive: await violation };
+    }, `${baseURL}/styles.css`);
+    expect(blocked).toEqual({ failed: true, directive: 'connect-src' });
+
+    // A worker obeys the header it is served with, not the policy of the page.
+    const response = await page.request.get(`${baseURL}/validator.js`);
+    expect(response.headers()['content-security-policy']).toContain("connect-src 'none'");
 });
 
 for (const [name, type] of [

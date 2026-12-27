@@ -10,10 +10,11 @@ import { explanation } from './diagnostics-de.ts';
 import { checkJson, checkOutput, decoderLimits, inspectDocument, limit } from './limits.ts';
 import { parseBinaryInput, compareEncoding, validateFileSize, utf8 } from './conversion.ts';
 import { locateBytes } from './offsets.ts';
-import { isFailed, signatureSummary } from './report.ts';
+import { isFailed, signatureSummary, noticeSummary } from './report.ts';
 import type { CborValue } from '@vanaheimr/metrological-cbor';
 import type {
     Diagnostic,
+    Notice,
     Signature,
     Reading,
     ValidationRequest,
@@ -115,6 +116,7 @@ function decodeVerdict(
     input: ParsedInput,
     readings: Reading[],
     signatures: Signature[],
+    notices: Notice[],
     keyError: Message | null
 ): Verdict {
     const invalid = readings.filter((reading) => !reading.ok);
@@ -150,7 +152,12 @@ function decodeVerdict(
             message: msg(`Invalid verification key. ${keyError.en}`, `Ungültiger Prüfschlüssel. ${keyError.de}`),
             details: ['ERR_VERIFICATION_KEY'],
         };
-    const summary = signatureSummary(signatures);
+    const checked = signatureSummary(signatures);
+    const skipped = noticeSummary(notices);
+    const summary = msg(
+        [checked.en, skipped.en].filter(Boolean).join(' · '),
+        [checked.de, skipped.de].filter(Boolean).join(' · ')
+    );
     if (input.strictError)
         return {
             kind: 'warn',
@@ -169,11 +176,8 @@ function decodeVerdict(
         };
 
     return {
-        kind: signatures.some(
-            (entry) => entry.trust === 'unchecked' || entry.lines.some((line) => line.kind === 'warn')
-        )
-            ? 'warn'
-            : 'ok',
+        // Green only when nothing was left open.
+        kind: notices.length || signatures.some((entry) => entry.diagnostic) ? 'warn' : 'ok',
         message: msg(
             [
                 'Valid CBOR — deterministic encoding',
@@ -222,15 +226,16 @@ export function analyze({
     const { embedded, content } = inspectDocument(value, maxDepth, COSE_TAGS);
     const locations = locateBytes(bytes, value, embedded);
     const readings = collectReadings(value, strict, content, locations);
-    const { signatures, verification } = collectSignatures(value, keyText, payload, content, locations);
+    const { signatures, notices, verification } = collectSignatures(value, keyText, payload, content, locations);
     const diagnostics: Diagnostic[] = [];
     for (const reading of readings) if (!reading.ok) diagnostics.push(reading.diagnostic);
     for (const entry of signatures) if (entry.diagnostic) diagnostics.push(entry.diagnostic);
+    for (const notice of notices) diagnostics.push(notice.diagnostic);
     if (input.strictError) diagnostics.push(input.strictError);
     if (verification.error) diagnostics.push(issue('key', 'ERR_VERIFICATION_KEY', verification.error.en));
 
     const verdict: Verdict = decode
-        ? decodeVerdict(input, readings, signatures, verification.error)
+        ? decodeVerdict(input, readings, signatures, notices, verification.error)
         : {
               kind: 'ok',
               message: msg(
@@ -245,13 +250,14 @@ export function analyze({
               ),
           };
     // Translations are presentation data. Keep the validation budget independent of language.
-    checkOutput(JSON.stringify({ readings, signatures, verification }, (_key, value) => value?.en ?? value));
+    checkOutput(JSON.stringify({ readings, signatures, notices, verification }, (_key, value) => value?.en ?? value));
     return {
         value,
         strict,
         embedded,
         readings,
         signatures,
+        notices,
         verification,
         verdict,
         bytes,

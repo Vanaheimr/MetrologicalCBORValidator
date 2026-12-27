@@ -18,6 +18,14 @@ const contentTypes = {
     '.js': 'text/javascript; charset=utf-8',
 };
 
+// The policy of the page does not cover its worker, which only obeys the header
+// it is served with. Send the same policy with every file, as a host should.
+async function contentSecurityPolicy() {
+    const html = await readFile(join(root, 'index.html'), 'utf8').catch(() => '');
+    const policy = /http-equiv="Content-Security-Policy"\s+content="([^"]+)"/.exec(html)?.[1];
+    return policy ? { 'Content-Security-Policy': `${policy}; frame-ancestors 'none'` } : {};
+}
+
 createServer(async (request, response) => {
     const path = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
     const file = resolve(join(root, path.endsWith('/') ? `${path}index.html` : path));
@@ -32,6 +40,8 @@ createServer(async (request, response) => {
         response.writeHead(200, {
             'Content-Type': contentTypes[extname(file)] ?? 'application/octet-stream',
             'Cache-Control': 'no-cache',
+            'X-Content-Type-Options': 'nosniff',
+            ...(await contentSecurityPolicy()),
         });
         response.end(body);
     } catch {

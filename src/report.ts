@@ -1,5 +1,5 @@
 import { msg, signatureCount } from './i18n.ts';
-import type { Mode, Signature, ValidationResponse } from './model.ts';
+import type { Mode, Notice, Signature, ValidationResponse } from './model.ts';
 
 export interface ReportContext {
     mode: Mode;
@@ -18,6 +18,11 @@ export function isFailed(entry: Signature) {
 
 export function isVerified(entry: Signature) {
     return entry.trust !== 'unchecked' && !isFailed(entry) && entry.lines.some((line) => line.kind === 'ok');
+}
+
+/** Neither confirmed nor refuted, and without a certificate that would say more. */
+export function isUnchecked(entry: Signature) {
+    return entry.trust !== 'unchecked' && !isFailed(entry) && !isVerified(entry);
 }
 
 /** Explicit allowlist. Do not serialize raw messages, imported files, key material or the worker's internal Maps.
@@ -72,6 +77,7 @@ export function signatureSummary(signatures: Signature[], compact = false) {
     const trusted = signatures.filter((entry) => entry.trust === 'trusted').length;
     const unchecked = signatures.filter((entry) => entry.trust === 'unchecked' && !isFailed(entry)).length;
     const failures = signatures.filter(isFailed).length;
+    const pending = signatures.filter(isUnchecked).length;
     const unprotected = signatures.filter(
         (entry) => !isFailed(entry) && entry.lines.some((line) => line.code === CERTIFICATE_UNPROTECTED)
     ).length;
@@ -80,6 +86,7 @@ export function signatureSummary(signatures: Signature[], compact = false) {
         trusted && `${trusted} trusted via supplied certificate`,
         unchecked && `${unchecked} valid for embedded certificate · trust not established`,
         unprotected && `${unprotected} certificate${unprotected === 1 ? '' : 's'} not integrity protected`,
+        pending && (compact ? `${pending} not checked` : `${signatureCount(pending).en} not checked`),
         failures && `${failures} failed`,
     ]
         .filter(Boolean)
@@ -89,9 +96,16 @@ export function signatureSummary(signatures: Signature[], compact = false) {
         trusted && `${trusted} über das angegebene Zertifikat vertrauenswürdig`,
         unchecked && `${unchecked} für das eingebettete Zertifikat gültig · Vertrauen nicht bestätigt`,
         unprotected && `${unprotected} ${unprotected === 1 ? 'Zertifikat' : 'Zertifikate'} ohne Integritätsschutz`,
+        pending && (compact ? `${pending} nicht geprüft` : `${signatureCount(pending).de} nicht geprüft`),
         failures && `${failures} fehlgeschlagen`,
     ]
         .filter(Boolean)
         .join(' · ');
     return msg(en, de);
+}
+
+export function noticeSummary(notices: Notice[]) {
+    if (notices.length === 0) return msg('', '');
+    const names = (language: 'en' | 'de') => [...new Set(notices.map(({ name }) => name[language]))].join(', ');
+    return msg(`${names('en')} not checked`, `${names('de')} nicht geprüft`);
 }
