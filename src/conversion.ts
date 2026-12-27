@@ -91,3 +91,16 @@ export function printableBytes(bytes: Uint8Array) {
     for (const b of bytes) if (b < 0x20 || b > 0x7e) return null;
     return new TextDecoder().decode(bytes);
 }
+
+/**
+ * Reads the value of a date and time field as UTC, from 1970 on. Browsers without
+ * such a field show a text field instead, so its value may be anything. Returns NaN
+ * for what is no time, including days that do not exist.
+ */
+export function parseUtcTime(text: string) {
+    const match = /^(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d)(:\d\d(?:\.\d{1,3})?)?$/.exec(text.trim());
+    if (!match) return NaN;
+    const [, day, minutes, seconds = ':00'] = match;
+    const time = Date.parse(`${day}T${minutes}${seconds}Z`);
+    return time >= 0 && new Date(time).toISOString().startsWith(`${day}T${minutes}`) ? time : NaN;
+}

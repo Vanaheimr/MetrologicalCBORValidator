@@ -56,7 +56,8 @@ their existing module formats. Follow `.prettierrc.json` and `eslint.config.mjs`
   content and fallback conversions. Propagate limit errors. Ignore replies
   from superseded workers and stale file reads.
 - Distinguish document validity, signature verification and certificate
-  trust. Only supplied trust anchors establish trust. Use the exact imported
+  trust. Only supplied trust anchors establish trust. A verdict that holds
+  for a chosen validation time has to name it. Use the exact imported
   bytes for detached payloads. Test missing and mismatched inputs.
 - A green verdict means that nothing was left open. Report unverified COSE
   structures as unchecked signatures or notices with a warning diagnostic.
@@ -69,7 +70,7 @@ their existing module formats. Follow `.prettierrc.json` and `eslint.config.mjs`
   report fields. Treat user-controlled content as text.
 - Keep report serialization explicit. Exclude raw documents, payloads and
   key material. Current exports include `diagnostics`. The v1 schema also
-  accepts older reports without this field. Check changes against the schema,
+  accepts older reports without this field or `document.certificateTime`. Check changes against the schema,
   `tests/report-schema.test.mjs` and the browser download tests.
   `npm run validate:report -- path/to/report.json` checks the report format.
 

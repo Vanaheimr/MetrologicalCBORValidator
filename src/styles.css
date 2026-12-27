@@ -829,6 +829,30 @@ textarea#verifyKey::placeholder {
     opacity: 1;
 }
 
+.sig-key .time-label {
+    margin-top: 12px;
+}
+.time-field {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+#validationTime {
+    max-width: 100%;
+    padding: 6px 10px;
+    font: 0.85rem var(--mono);
+    color: var(--text);
+    background: var(--panel-inset);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+}
+#validationTime:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--focus);
+}
+
 .key-status {
     font-size: 0.8rem;
     margin-top: 4px;

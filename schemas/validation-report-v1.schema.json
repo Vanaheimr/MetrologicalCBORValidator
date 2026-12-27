@@ -99,6 +99,10 @@
         "firstDifference": { "description": "First differing byte, or null if both encodings are identical." },
         "detachedPayloadBytes": { "anyOf": [{ "$ref": "#/$defs/count" }, { "type": "null" }] },
         "keyError": { "type": ["string", "null"] },
+        "certificateTime": {
+          "description": "The instant at which certificate chains had to be valid, or null if none was validated. Current exports always include it. Older version 1 reports may omit it.",
+          "anyOf": [{ "$ref": "#/$defs/certificateTime" }, { "type": "null" }]
+        },
         "readings": { "type": "array", "items": { "$ref": "#/$defs/reading" } },
         "signatures": { "type": "array", "items": { "$ref": "#/$defs/signature" } }
       },
@@ -120,6 +124,18 @@
           }
         }
       ]
+    },
+    "certificateTime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["at", "source"],
+      "properties": {
+        "at": { "type": "string", "format": "date-time" },
+        "source": {
+          "description": "Whether the user chose the time or the time of the validation applied.",
+          "enum": ["current", "chosen"]
+        }
+      }
     },
     "reading": {
       "type": "object",

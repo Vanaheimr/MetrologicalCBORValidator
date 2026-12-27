@@ -34,6 +34,8 @@ const tags = {
     payloadStatus: 'div',
     verifyKey: 'textarea',
     keyStatus: 'div',
+    validationTime: 'input',
+    currentTime: 'button',
     sigList: 'div',
     treePanel: 'div',
     treeMeta: 'span',

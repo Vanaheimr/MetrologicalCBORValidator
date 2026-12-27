@@ -1,4 +1,4 @@
-import { LocalizedError, msg, type Message } from './i18n.ts';
+import { LocalizedError, msg, utcTime, type Message } from './i18n.ts';
 import { bytesToHex, decode } from '@vanaheimr/metrological-cbor';
 import {
     CoseSign1,
@@ -21,16 +21,21 @@ import type {
     CoseCertificateChain,
     CoseSignature,
 } from '@vanaheimr/cose';
-import type { Check, Signature, Notice, Embedded, Locations } from './model.ts';
+import type { CertificateTime, Check, Signature, Notice, Embedded, Locations } from './model.ts';
 import { errorMessage, issue } from './errors.ts';
 import { COSE_TAGS, walkContent, formatPath } from './content.ts';
 import { CERTIFICATE_UNPROTECTED, isUnchecked } from './report.ts';
 
 type SuppliedKey = ReturnType<typeof readOneKey>;
 
-interface SuppliedKeys {
+interface VerificationKeys {
     keys: SuppliedKey[];
     error: Message | null;
+}
+
+/** What the person supplied to judge the signatures by. */
+interface SuppliedKeys extends VerificationKeys {
+    time: CertificateTime;
 }
 
 function verificationOptions(message: CoseSign1 | CoseSign, payload: Uint8Array | null): VerifyOptions {
@@ -82,14 +87,14 @@ function readOneKey(bytes: Uint8Array) {
  * stand anywhere; other keys, as hexadecimal or Base64, are separated by an
  * empty line, or stand one per line.
  */
-function readVerificationKey(keyText: string | null) {
+function readVerificationKey(keyText: string | null): VerificationKeys {
     const text = boundedKeyText(keyText);
     if (text === null)
         limit(
             msg('Verification keys exceed 64 KiB.', 'Die Prüfschlüssel sind größer als 64 KiB.'),
             'ERR_VERIFICATION_KEY_LIMIT'
         );
-    const verification: SuppliedKeys = { keys: [], error: null };
+    const verification: VerificationKeys = { keys: [], error: null };
 
     const pems = [...text.matchAll(/-----BEGIN CERTIFICATE-----([\s\S]*?)-----END CERTIFICATE-----/g)];
     const rest = text.replace(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g, '\n\n');
@@ -367,7 +372,7 @@ function checkSigner(
     // Chain validation alone says nothing about the message. Keep the
     // library's full binding checks (including x5t and critical headers)
     // as the only way a certificate-backed message can become trusted.
-    const at = new Date();
+    const { at, chosen } = supplied.time;
     const validation = anchors.length ? chain.validate(anchors, { at }) : null;
     const binding = verifyChain && validation?.verified ? verifyChain(anchors, { at, ...options }) : null;
     const signature = binding?.verified ? binding : verify(chain.publicKey());
@@ -426,6 +431,24 @@ function checkSigner(
                       )
                   )
         );
+        if (chosen)
+            entry.lines.push(
+                pending(
+                    msg(
+                        `Certificates checked as of ${utcTime(at)}, the time you chose. The message does not prove when it was signed.`,
+                        `Zertifikate geprüft zum gewählten Zeitpunkt ${utcTime(at)}. Wann die Nachricht signiert wurde, ist damit nicht belegt.`
+                    )
+                )
+            );
+        else if (!validation.verified && chain.certificates.some((each) => each.notAfter < at))
+            entry.lines.push(
+                pending(
+                    msg(
+                        'A certificate has expired. For an older message, choose the time at which the certificates have to be valid.',
+                        'Ein Zertifikat ist abgelaufen. Wählen Sie für eine ältere Nachricht den Zeitpunkt, zu dem die Zertifikate gültig sein müssen.'
+                    )
+                )
+            );
         entry.trust = binding?.verified ? 'trusted' : 'failed';
         entry.trustFailure = signature.verified && !binding?.verified;
         entry.lines.push(
@@ -749,6 +772,7 @@ export function collectSignatures(
     value: CborValue,
     keyText: string | null,
     payload: Uint8Array | null,
+    time: CertificateTime,
     content: Embedded,
     locations: Locations
 ) {
@@ -812,7 +836,7 @@ export function collectSignatures(
             : signatures.length;
         if (list.length + Math.max(count, 1) > MAX_SIGNATURES) tooManySignatures();
         // The key editor is hidden for unsigned documents. Parse its contents only on first use.
-        supplied ??= readVerificationKey(keyText);
+        supplied ??= { ...readVerificationKey(keyText), time };
         try {
             const message = sign1 ? CoseSign1.parse(item, PARSE_LIMITS) : CoseSign.parse(item, PARSE_LIMITS);
             const options = verificationOptions(message, payload);
@@ -846,6 +870,7 @@ export function collectSignatures(
         verification: {
             descriptions: supplied?.keys.map((key) => key.description) ?? [],
             error: supplied?.error ?? null,
+            certificateTime: list.some((entry) => entry.trust && entry.trust !== 'unchecked') ? time : null,
         },
     };
 }

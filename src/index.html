@@ -212,6 +212,34 @@
                             placeholder="Optional — messages that carry their certificate (x5chain) are checked against it either way"
                         ></textarea>
                         <div id="keyStatus" class="key-status"></div>
+                        <label for="validationTime" class="time-label">
+                            <span data-de="Prüfzeitpunkt (UTC)">Validation time (UTC)</span>
+                            <span
+                                class="unit-note"
+                                data-de="— zu diesem Zeitpunkt müssen die Zertifikate einer Kette gültig sein. Ohne Angabe gilt die aktuelle Zeit."
+                                >— the certificates of a chain have to be valid at this time. Leave it empty for the
+                                current time.</span
+                            >
+                        </label>
+                        <div class="time-field">
+                            <input
+                                type="datetime-local"
+                                id="validationTime"
+                                placeholder="2030-12-31 23:59"
+                                min="1970-01-01T00:00"
+                                max="9999-12-31T23:59"
+                                autocomplete="off"
+                            />
+                            <button
+                                class="action"
+                                type="button"
+                                id="currentTime"
+                                hidden
+                                data-de="Aktuelle Zeit verwenden"
+                            >
+                                Use the current time
+                            </button>
+                        </div>
                     </div>
                     <div id="sigList" class="sig-list"></div>
                 </div>

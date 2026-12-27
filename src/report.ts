@@ -53,6 +53,10 @@ export function validationReport(context: ReportContext, result: ValidationRespo
             firstDifference: comparison.firstDifference,
             detachedPayloadBytes: signatures.some((s) => s.detached) ? context.detachedBytes : null,
             keyError: verification.error?.en ?? null,
+            certificateTime: verification.certificateTime && {
+                at: verification.certificateTime.at.toISOString(),
+                source: verification.certificateTime.chosen ? 'chosen' : 'current',
+            },
             readings: readings.map(({ path, ok, text, note }) => ({ path, ok, text, note: note ?? null })),
             signatures: signatures.map((s) => ({
                 path: s.path,

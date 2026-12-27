@@ -36,8 +36,9 @@ security issues, not merely bugs:
 
 ## What the page does not promise
 
-- It does not check revocation, and it validates certificates at the current
-  time. A chain leads only to the certificates you supply.
+- It does not check revocation. It validates certificates at the current time
+  or at the time you choose, and it cannot tell when a message was signed. A
+  chain leads only to the certificates you supply.
 - It does not verify MACs, decrypt messages or verify every kind of
   countersignature. It says so with a warning.
 - Whoever serves the page can change it. Build it yourself or use a host you

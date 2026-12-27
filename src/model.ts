@@ -18,6 +18,8 @@ export interface ValidationRequest {
     keyText: string | null;
     binary: Uint8Array | null;
     payload: Uint8Array | null;
+    // Milliseconds since 1970 at which certificate chains have to be valid. Now, if absent.
+    validationTime?: number | null;
     detect: boolean;
     maxDepth: number;
     maxKiB: number;
@@ -54,6 +56,13 @@ export interface Signature {
     diagnostic?: Diagnostic;
 }
 
+/** The instant at which certificate chains were validated. */
+export interface CertificateTime {
+    at: Date;
+    // Whether the person chose it. Otherwise it is the time of the run.
+    chosen: boolean;
+}
+
 /** A COSE structure this page recognizes but does not verify. */
 export interface Notice {
     name: Message;
@@ -76,6 +85,8 @@ export interface Verdict {
 export interface VerificationInfo {
     descriptions: Message[];
     error: Message | null;
+    // Null if no chain was validated.
+    certificateTime: CertificateTime | null;
 }
 
 export type JsonDisplay =

@@ -1,10 +1,10 @@
 import { bytesToHex } from '@vanaheimr/metrological-cbor';
-import { boundedKeyText, validateFileSize } from './conversion.ts';
+import { boundedKeyText, parseUtcTime, validateFileSize } from './conversion.ts';
 import { validationReport } from './report.ts';
 import type { Mode, ValidationRequest, ValidationResponse } from './model.ts';
 import { errorMessage, failure, issue } from './errors.ts';
 import { buildExamples, type Examples } from './examples.ts';
-import { setStatus, showResults, showFailure, download, outputs } from './results.ts';
+import { setStatus, showResults, showFailure, showVerificationFields, download, outputs } from './results.ts';
 import { msg, LocalizedError, type Message } from './i18n.ts';
 import { initLanguage, setText } from './language.ts';
 import { $, h } from './dom.ts';
@@ -40,7 +40,10 @@ function renderExampleButtons() {
             if (state.mode === 'decode') resetImports();
             $('input').value = example.value;
             state.inputs[state.mode] = example.value;
-            if (example.key !== undefined) $('verifyKey').value = example.key;
+            if (example.key !== undefined) {
+                $('verifyKey').value = example.key;
+                $('validationTime').value = '';
+            }
             run();
         });
         host.append(button);
@@ -109,9 +112,12 @@ function failRun(message: Message, code = 'ERR_VALIDATION') {
     prepareReport(result);
 }
 
+// Keep these fields visible and focused while they are being edited.
+const isVerificationField = (target: EventTarget | null) => target === $('verifyKey') || target === $('validationTime');
+
 function run() {
     stopRun();
-    if (document.activeElement !== $('verifyKey')) $('results').hidden = true;
+    if (!isVerificationField(document.activeElement)) $('results').hidden = true;
     const text = $('input').value;
     state.inputs[state.mode] = text;
     const size = $('maxKiB');
@@ -137,6 +143,23 @@ function run() {
     if (text.trim() === '') {
         setStatus('idle', msg('Waiting for input …', 'Warten auf Eingabe …'));
         $('results').hidden = true;
+        return;
+    }
+
+    // An incomplete date reads as an empty field. Do not fall back to the current time then.
+    const time = $('validationTime');
+    const incomplete = time.validity.badInput;
+    const validationTime = time.value || incomplete ? parseUtcTime(time.value) : null;
+    $('currentTime').hidden = validationTime === null;
+    if (state.mode === 'decode' && Number.isNaN(validationTime)) {
+        showVerificationFields();
+        setStatus(
+            'error',
+            msg(
+                'Enter a complete validation time from 1970 on, or leave the field empty.',
+                'Geben Sie einen vollständigen Prüfzeitpunkt ab 1970 an oder lassen Sie das Feld leer.'
+            )
+        );
         return;
     }
 
@@ -188,6 +211,7 @@ function run() {
             text: binary ? '' : text,
             binary,
             payload,
+            validationTime,
             keyText,
             maxKiB,
             maxDepth: depth.valueAsNumber,
@@ -207,8 +231,7 @@ function scheduleRun(event: Event) {
     stopRun();
     if (event.target === $('input') && state.mode === 'decode') resetImports();
     state.inputs[state.mode] = $('input').value;
-    // Keep the key field focused while the supplied keys are being edited.
-    if (event.target === $('verifyKey')) {
+    if (isVerificationField(event.target)) {
         $('sigList').replaceChildren();
         setText($('sigMeta'), '');
         $('keyStatus').replaceChildren();
@@ -364,7 +387,7 @@ export function init(url: string) {
         }
     });
 
-    for (const id of ['input', 'verifyKey', 'maxKiB', 'maxDepth'] as const)
+    for (const id of ['input', 'verifyKey', 'validationTime', 'maxKiB', 'maxDepth'] as const)
         $(id).addEventListener('input', scheduleRun);
     $('cancelRun').addEventListener('click', () => {
         stopRun();
@@ -388,6 +411,18 @@ export function init(url: string) {
         if (state.mode === 'decode') resetImports();
         $('input').value = '';
         $('input').focus();
+        run();
+    });
+
+    // Browsers report no input while a date is incomplete. Check when the user leaves
+    // the field, so that a verdict for the current time does not stand beside it.
+    $('validationTime').addEventListener('blur', () => {
+        if ($('validationTime').validity.badInput) run();
+    });
+    $('currentTime').addEventListener('click', () => {
+        $('validationTime').value = '';
+        // The button disappears. Keep the focus next to it.
+        $('validationTime').focus();
         run();
     });
 

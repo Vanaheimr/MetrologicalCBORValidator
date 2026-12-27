@@ -20,6 +20,12 @@ export function preferredLanguage(saved: string | null, languages: readonly stri
     return 'en';
 }
 
+/** An instant in UTC, as the validity periods of certificates are given. */
+export const utcTime = (date: Date) =>
+    date
+        .toISOString()
+        .replace('T', ' ')
+        .replace(/(\.0+)?Z$/, ' UTC');
 export const byteCount = (n: number) => msg(`${n} bytes`, `${n} Byte`);
 export const readingCount = (n: number) =>
     msg(`${n} reading${n === 1 ? '' : 's'}`, `${n} Messwert${n === 1 ? '' : 'e'}`);

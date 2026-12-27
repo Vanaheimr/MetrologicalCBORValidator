@@ -26,6 +26,10 @@ release are listed by date.
   covers the worker as well.
 - `SECURITY.md` and this changelog.
 
+- The time at which certificate chains have to be valid can be chosen, so that
+  older messages can be checked after their certificate expired. The verdict
+  names a chosen time, and reports record it as `document.certificateTime`.
+
 ### Changed
 
 - **A signature that was not checked turns the verdict into a warning**, with

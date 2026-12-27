@@ -1,15 +1,23 @@
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CborError, cbor, decode, encode, hexToBytes, bytesToHex } from '@vanaheimr/metrological-cbor';
 import { CborError as CoseCborError } from '@vanaheimr/cose';
 import { prepareJson } from '../src/json.ts';
-import { parseBinaryInput, compareEncoding, formatScaled, jsonTag, validateFileSize } from '../src/conversion.ts';
+import {
+    parseBinaryInput,
+    compareEncoding,
+    formatScaled,
+    jsonTag,
+    parseUtcTime,
+    validateFileSize,
+} from '../src/conversion.ts';
 import { rangeLabel, locateBytes, containsByte } from '../src/offsets.ts';
 import { inspectDocument, decoderLimits, checkOutput, LimitError } from '../src/limits.ts';
 import { validationReport, isVerified } from '../src/report.ts';
 import { handleRequest } from '../src/worker.ts';
 import { preferredLanguage } from '../src/i18n.ts';
 import { explanation } from '../src/diagnostics-de.ts';
+import { assertCurrentReport } from './report-schema.mjs';
 import { publicKeys, signedRecord } from './fixtures/signed-record.mjs';
 import {
     withUnprotectedChain,
@@ -497,6 +505,95 @@ test('one message may use the whole signature budget and exceeding it is a limit
         over.diagnostics.map((d) => [d.source, d.code]),
         [['limit', 'ERR_PROCESSING_LIMIT']]
     );
+});
+
+test('the validation time is read as UTC and never guessed', () => {
+    for (const [text, time] of [
+        ['2030-06-01T12:30', '2030-06-01T12:30:00.000Z'],
+        [' 2030-06-01 12:30:15 ', '2030-06-01T12:30:15.000Z'],
+        ['2028-02-29T00:00:00.5', '2028-02-29T00:00:00.500Z'],
+        ['1970-01-01T00:00', '1970-01-01T00:00:00.000Z'],
+        ['9999-12-31T23:59', '9999-12-31T23:59:00.000Z'],
+    ])
+        assert.equal(new Date(parseUtcTime(text)).toISOString(), time);
+    for (const text of [
+        '',
+        '01',
+        '2030-06-01',
+        '01.06.2030 12:30',
+        '1969-12-31T23:59',
+        '2027-02-29T00:00',
+        '2030-02-31T00:00',
+        '2030-13-01T00:00',
+        '2030-06-01T24:00',
+        '2030-06-01T12:60',
+        '2030-06-01T12:30Z',
+        '2030-06-01T12:30+02:00',
+    ])
+        assert.ok(Number.isNaN(parseUtcTime(text)), text);
+});
+
+test('certificate chains are validated at the chosen time, which the verdict and the report name', () => {
+    const example = certificateExample();
+    const at = (time, options = {}) =>
+        handleRequest({
+            ...request,
+            text: bytesToHex(example.toBytes()),
+            keyText: certificatePem(example),
+            validationTime: time && Date.parse(time),
+            ...options,
+        });
+    const exported = (result) => {
+        const report = validationReport(
+            { mode: 'decode', version: '1', codec: '1', cose: '1', detachedBytes: null },
+            result
+        );
+        assertCurrentReport(JSON.parse(JSON.stringify(report)));
+        return report.document.certificateTime;
+    };
+
+    // The certificate is valid from 2026-01-01 to 2035-12-31.
+    const inside = at('2030-06-01T12:00:00Z');
+    assert.equal(inside.verdict.kind, 'ok');
+    assert.equal(inside.signatures[0].trust, 'trusted');
+    assert.match(inside.verdict.message.en, / · certificates checked as of 2030-06-01 12:00:00 UTC$/);
+    assert.match(inside.verdict.message.de, / · Zertifikate geprüft zum 2030-06-01 12:00:00 UTC$/);
+    assert.match(inside.signatures[0].lines[2].text.en, /does not prove when it was signed/);
+    assert.deepEqual(exported(inside), { at: '2030-06-01T12:00:00.000Z', source: 'chosen' });
+    for (const [time, reason] of [
+        ['2025-12-31T23:59:59Z', /is not valid before/],
+        ['2036-01-01T00:00:00Z', /expired at/],
+        ['1970-01-01T00:00:00Z', /is not valid before/],
+    ]) {
+        const result = at(time);
+        assert.equal(result.verdict.kind, 'error');
+        assert.equal(result.signatures[0].trust, 'failed');
+        assert.equal(result.diagnostics[0].code, 'ERR_COSE_TRUST');
+        assert.match(result.signatures[0].lines[1].text.en, reason);
+        assert.equal(exported(result).source, 'chosen');
+    }
+
+    // The time says nothing where no chain is validated, nor about the signature itself.
+    const without = at('2030-06-01T12:00:00Z', { keyText: '' });
+    assert.equal(exported(without), null);
+    assert.doesNotMatch(without.verdict.message.en, /as of/);
+    assert.match(at(null, { validationTime: NaN }).error, /Invalid validation time/);
+
+    // An expired certificate suggests choosing a time. That is the only change for the current time.
+    mock.timers.enable({ apis: ['Date'], now: Date.parse('2036-06-01T00:00:00Z') });
+    try {
+        const expired = at(null);
+        assert.equal(expired.verdict.kind, 'error');
+        assert.match(expired.signatures[0].lines[2].text.en, /has expired. For an older message, choose the time/);
+        assert.deepEqual(exported(expired), { at: '2036-06-01T00:00:00.000Z', source: 'current' });
+        assert.equal(at('2030-06-01T12:00:00Z').verdict.kind, 'ok');
+    } finally {
+        mock.timers.reset();
+    }
+    const now = at(null);
+    assert.equal(now.verdict.kind, 'ok');
+    assert.doesNotMatch(now.verdict.message.en, /as of/);
+    assert.equal(now.signatures[0].lines.length, 3);
 });
 
 function inspect(hex) {

@@ -609,6 +609,66 @@ test.describe('CBOR → JSON', () => {
         await expect(status(page)).toHaveClass(/\berror\b/);
     });
 
+    test('validates a certificate chain at a chosen time', async ({ page, browserName }) => {
+        await page.getByRole('button', { name: 'COSE with certificate' }).click();
+        const example = CoseSign1.parse(hexToBytes(await input(page).inputValue()));
+        await verifyKey(page).fill(certificatePem(example));
+        await expect(status(page)).toHaveClass(/\bok\b/);
+        await expect(status(page)).not.toContainText('as of');
+        const time = page.getByLabel('Validation time (UTC)');
+        const now = page.getByRole('button', { name: 'Use the current time' });
+        await expect(now).toBeHidden();
+
+        // The certificate expires at the end of 2035. The field keeps the focus meanwhile.
+        await time.fill('2036-06-01T00:00');
+        await expect(status(page)).toHaveClass(/\berror\b/);
+        await expect(status(page)).toContainText('certificate trust failed');
+        await expect(signatures(page)).toContainText('was checked at 2036-06-01T00:00:00Z');
+        await expect(time).toBeFocused();
+
+        await time.fill('2030-06-01T12:30');
+        await expect(status(page)).toHaveClass(/\bok\b/);
+        await expect(status(page)).toContainText('certificates checked as of 2030-06-01 12:30:00 UTC');
+        await expect(signatures(page)).toContainText('The message does not prove when it was signed.');
+        const report = JSON.parse((await download(page, 'exportReport')).data);
+        expect(report.document.certificateTime).toEqual({ at: '2030-06-01T12:30:00.000Z', source: 'chosen' });
+        await page.locator('#language').selectOption('de');
+        await expect(status(page)).toContainText('Zertifikate geprüft zum 2030-06-01 12:30:00 UTC');
+        await page.locator('#language').selectOption('en');
+
+        // Out of range or incomplete: the page neither guesses a time nor hides the field.
+        await time.fill('1969-12-31T23:59');
+        await expect(status(page)).toHaveClass(/\berror\b/);
+        await expect(status(page)).toContainText('Enter a complete validation time');
+        await expect(time).toBeVisible();
+        await expect(signatures(page)).toHaveCount(0);
+
+        await now.click();
+        await expect(time).toHaveValue('');
+        await expect(time).toBeFocused();
+        await expect(now).toBeHidden();
+        await expect(status(page)).toHaveClass(/\bok\b/);
+        await expect(status(page)).not.toContainText('as of');
+
+        // Only Chromium lets a test type into one part of the date. It sends no event for that.
+        if (browserName === 'chromium') {
+            await time.focus();
+            await page.keyboard.type('01');
+            await verifyKey(page).focus();
+            await expect(status(page)).toContainText('Enter a complete validation time');
+            await expect(time).toBeVisible();
+            await now.click();
+            await expect(status(page)).toHaveClass(/\bok\b/);
+        }
+
+        // An example starts afresh.
+        await time.fill('2036-06-01T00:00');
+        await expect(status(page)).toHaveClass(/\berror\b/);
+        await page.getByRole('button', { name: 'COSE with certificate' }).click();
+        await expect(time).toHaveValue('');
+        await expect(status(page)).toContainText('trust not established');
+    });
+
     test('warns when a trusted certificate is not integrity protected', async ({ page }) => {
         await page.getByRole('button', { name: 'COSE with certificate' }).click();
         const example = CoseSign1.parse(hexToBytes(await input(page).inputValue()));

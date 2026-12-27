@@ -5,7 +5,7 @@ import {
     jsonTextToMcbor,
     McborError,
 } from '@vanaheimr/metrological-cbor';
-import { LocalizedError, msg, readingCount, type Message } from './i18n.ts';
+import { LocalizedError, msg, readingCount, utcTime } from './i18n.ts';
 import { explanation } from './diagnostics-de.ts';
 import { checkJson, checkOutput, decoderLimits, inspectDocument, limit } from './limits.ts';
 import { parseBinaryInput, compareEncoding, validateFileSize, utf8 } from './conversion.ts';
@@ -21,6 +21,7 @@ import type {
     ValidationResponse,
     ValidationError,
     Verdict,
+    VerificationInfo,
 } from './model.ts';
 import { errorMessage, diagnosticDetails, decoderIssue, failure, issue } from './errors.ts';
 import { COSE_TAGS } from './content.ts';
@@ -117,7 +118,7 @@ function decodeVerdict(
     readings: Reading[],
     signatures: Signature[],
     notices: Notice[],
-    keyError: Message | null
+    { error: keyError, certificateTime }: VerificationInfo
 ): Verdict {
     const invalid = readings.filter((reading) => !reading.ok);
     const failedEntry = signatures.find(isFailed);
@@ -154,9 +155,11 @@ function decodeVerdict(
         };
     const checked = signatureSummary(signatures);
     const skipped = noticeSummary(notices);
+    // A verdict that holds for another time than now has to say so.
+    const time = certificateTime?.chosen ? utcTime(certificateTime.at) : '';
     const summary = msg(
-        [checked.en, skipped.en].filter(Boolean).join(' · '),
-        [checked.de, skipped.de].filter(Boolean).join(' · ')
+        [checked.en, skipped.en, time && `certificates checked as of ${time}`].filter(Boolean).join(' · '),
+        [checked.de, skipped.de, time && `Zertifikate geprüft zum ${time}`].filter(Boolean).join(' · ')
     );
     if (input.strictError)
         return {
@@ -210,11 +213,17 @@ export function analyze({
     maxKiB,
     binary,
     payload,
+    validationTime,
 }: ValidationRequest): ValidationResponse {
     if (binary) validateFileSize(binary.length, maxKiB);
     if (payload) validateFileSize(payload.length, maxKiB);
     if (!binary && utf8(text).length > maxKiB * 1024)
         limit(msg(`Input text exceeds ${maxKiB} KiB.`, `Der Eingabetext überschreitet ${maxKiB} KiB.`));
+
+    // One instant for all chains of the document.
+    const time = { at: new Date(validationTime ?? Date.now()), chosen: validationTime != null };
+    if (Number.isNaN(time.at.getTime()))
+        throw new LocalizedError(msg('Invalid validation time.', 'Ungültiger Prüfzeitpunkt.'));
 
     const decode = mode === 'decode';
     const limits = decoderLimits(maxDepth);
@@ -226,7 +235,7 @@ export function analyze({
     const { embedded, content } = inspectDocument(value, maxDepth, COSE_TAGS);
     const locations = locateBytes(bytes, value, embedded);
     const readings = collectReadings(value, strict, content, locations);
-    const { signatures, notices, verification } = collectSignatures(value, keyText, payload, content, locations);
+    const { signatures, notices, verification } = collectSignatures(value, keyText, payload, time, content, locations);
     const diagnostics: Diagnostic[] = [];
     for (const reading of readings) if (!reading.ok) diagnostics.push(reading.diagnostic);
     for (const entry of signatures) if (entry.diagnostic) diagnostics.push(entry.diagnostic);
@@ -235,7 +244,7 @@ export function analyze({
     if (verification.error) diagnostics.push(issue('key', 'ERR_VERIFICATION_KEY', verification.error.en));
 
     const verdict: Verdict = decode
-        ? decodeVerdict(input, readings, signatures, notices, verification.error)
+        ? decodeVerdict(input, readings, signatures, notices, verification)
         : {
               kind: 'ok',
               message: msg(

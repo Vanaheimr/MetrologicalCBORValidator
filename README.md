@@ -170,7 +170,7 @@ For a COSE_Sign1 message or a COSE_Sign signature with an embedded
 certificate, the page reports three checks separately. A signature can match the certificate carried by the message
 even when its issuer is unknown. This gives a warning and does not count
 towards the verified total. Supply a certificate you already trust to
-validate the chain at the current time. The message earns a trusted verdict
+validate the chain at the current time or at a time you choose. The message earns a trusted verdict
 only when the complete COSE verification against that anchor succeeds.
 A valid chain can still accompany a changed message. The validator uses
 the supplied anchors only and does not check revocation. A trusted message
@@ -194,6 +194,23 @@ without a trusted certificate too, because it reads the chain either way. A
 critical `x5t` also has to match the certificate. Otherwise the signature
 counts as invalid.
 
+### Choosing the validation time
+
+Certificates expire, but a measurement may have to be checked years later.
+Enter a **Validation time (UTC)** in **Signatures** to validate the chains at
+that time instead of the current one. It applies to all chains of the
+document and only to them. The rest of the verdict does not depend on it.
+
+The status line and the signature name a chosen time, and an exported report
+records the time under `document.certificateTime`, together with whether it
+was chosen (`chosen`) or the time of the run (`current`). The field is null
+when no chain was validated.
+
+A trusted verdict then means that the chain was valid at that time. It does
+not mean that the message was signed at that time. Somebody who obtains the
+key of an expired certificate can sign a message today and claim an earlier
+date. Choose the time from a source you trust, not from the message alone.
+
 ### Validating an exported report
 
 The [version 1 JSON Schema](schemas/validation-report-v1.schema.json) uses
@@ -211,8 +228,8 @@ invalid CBOR can be a valid report. Inspect `verdict.kind`, `diagnostics` and
 the individual signature checks to determine the validation outcome.
 Schema validation alone cannot establish that the input or signatures are genuine.
 
-The schema accepts earlier version 1 reports without `diagnostics`. Current
-exports always include the array. All objects have closed property sets.
+The schema accepts earlier version 1 reports without `diagnostics` or
+`document.certificateTime`. Current exports always include both. All objects have closed property sets.
 The schema and Ajv stay outside the three files deployed to the browser.
 
 ## Processing limits

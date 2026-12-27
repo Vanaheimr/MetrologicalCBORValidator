@@ -160,16 +160,20 @@ function renderSignatures(signatures: Signature[], verification: VerificationInf
 
 export const outputs: Record<string, string> = { hex: '', json: '', diag: '' };
 
+/** Keeps only the fields for keys and time accessible, so that the user can correct them. */
+export function showVerificationFields() {
+    $('results').hidden = false;
+    $('sigPanel').hidden = false;
+    $('results').classList.add('keys-only');
+    $('sigList').replaceChildren();
+    setText($('sigMeta'), '');
+}
+
 export function showFailure(result: ValidationError) {
     setStatus('error', msg(result.error, result.errorDe), result.details);
     const { bytes, diagnostics } = result;
     if (diagnostics[0]?.code === 'ERR_VERIFICATION_KEY_LIMIT') {
-        // Keep the field accessible so the user can correct the input.
-        $('results').hidden = false;
-        $('sigPanel').hidden = false;
-        $('results').classList.add('keys-only');
-        $('sigList').replaceChildren();
-        setText($('sigMeta'), '');
+        showVerificationFields();
         $('keyStatus').replaceChildren(
             h(
                 'span',
@@ -192,7 +196,7 @@ export function showFailure(result: ValidationError) {
     const jump = inspectBytes(bytes, null, diagnostics);
     renderNotices([], jump);
     renderReadings([], jump);
-    renderSignatures([], { descriptions: [], error: null }, jump);
+    renderSignatures([], { descriptions: [], error: null, certificateTime: null }, jump);
     const button = jumpButton(diagnostics[0], jump);
     if (button) $('status').append(button);
 }
