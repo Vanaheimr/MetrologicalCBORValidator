@@ -2,8 +2,9 @@
 
 ## Reporting a vulnerability
 
-Please report security issues privately to
-**achim.friedland@graphdefined.com**.
+Please report security issues privately, either to
+**achim.friedland@graphdefined.com** or through GitHub's
+[private vulnerability reporting](https://github.com/Vanaheimr/MetrologicalCBORValidator/security/advisories/new).
 
 Do not open a public issue for a vulnerability. Do not send real measurement
 records or private keys. A made-up document that shows the problem is enough.
