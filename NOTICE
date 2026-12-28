@@ -26,8 +26,10 @@ Unlike the libraries it is built on, the built page does bundle third-party
 code: dist/validator.js contains @vanaheimr/metrological-cbor and
 @vanaheimr/cose (Apache-2.0, GraphDefined GmbH) and the @noble/curves,
 @noble/hashes, @noble/ciphers and @noble/post-quantum packages (MIT, Paul
-Miller; @noble/ciphers also Thomas Pornin). Since the page is deployed as
-those three files and nothing else, the copyright notices and licence texts
-these packages require are generated into the head of dist/validator.js at
-build time, from the LICENSE and NOTICE files of exactly the packages that
-were bundled.
+Miller; @noble/ciphers also Thomas Pornin). dist/second-opinion.js contains the
+same and WebAssembly built from the Rust crates metrological-cbor and
+vanaheimr-cose (Apache-2.0, GraphDefined GmbH) and the crates they depend on
+(MIT, BSD-3-Clause). Since nothing but the pages, their style sheet and these
+scripts is deployed, the copyright notices and licence texts these packages
+require are generated into the head of each script at build time, from the
+LICENSE and NOTICE files of exactly the packages that were bundled.

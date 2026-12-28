@@ -41,7 +41,12 @@ function build() {
         webpack(
             {
                 ...config,
-                entry: ['./scripts/coverage-browser.mjs', join(work, config.entry)],
+                entry: Object.fromEntries(
+                    Object.entries(config.entry).map(([name, file]) => [
+                        name,
+                        ['./scripts/coverage-browser.mjs', join(work, file)],
+                    ])
+                ),
                 output: { ...config.output, path: join(work, 'site') },
                 optimization: { minimize: false },
             },

@@ -1,4 +1,5 @@
-import type { Message } from './i18n.ts';
+import { msg, type Message } from './i18n.ts';
+import type { Status } from './model.ts';
 import { setText } from './language.ts';
 // Check the static page contract on lookup, including the element type.
 const tags = {
@@ -77,6 +78,15 @@ const tags = {
     diagOut: 'pre',
     mcborVersion: 'span',
     coseVersion: 'span',
+    secondOpinion: 'a',
+    // Only on the second opinion page.
+    handoverNote: 'p',
+    opinion: 'section',
+    validatorVerdict: 'span',
+    opinionKeys: 'ol',
+    opinionRows: 'tbody',
+    rustMcborVersion: 'span',
+    rustCoseVersion: 'span',
 } as const;
 export function $<K extends keyof typeof tags>(id: K) {
     const element = document.getElementById(id);
@@ -98,4 +108,16 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, className: stri
         } else element.append(child instanceof Node ? child : document.createTextNode(String(child)));
     }
     return element;
+}
+
+export function setStatus(kind: Status, message: Message, details: string[] = []) {
+    const status = $('status');
+    status.className = `status ${kind}`;
+    status.replaceChildren(
+        h('span', 'status-icon', { ok: '✓', warn: '△', error: '✕', idle: '·' }[kind] ?? ''),
+        h('span', 'status-message', message),
+        ...details.map((text) =>
+            h('span', 'status-chip', text === 'decoded leniently' ? msg(text, 'tolerant dekodiert') : text)
+        )
+    );
 }

@@ -1,10 +1,10 @@
 'use strict';
 
-// Puts the licence obligations of everything bundled into validator.js at the
-// top of validator.js itself.
+// Puts the licence obligations of everything bundled into a script at the top of
+// that script.
 //
-// The deployed page is three files and nothing else, so the notices have to
-// travel inside the bundle: the MIT licence of the @noble packages requires
+// Only the pages, their style sheet and scripts are deployed, so the notices have
+// to travel inside the bundles: the MIT licence of the @noble packages requires
 // its copyright and permission notice in every copy, and the Apache licence
 // of the Vanaheimr packages requires their NOTICE attribution. The source
 // banners of the libraries do not cover this — @noble/hashes has none, and
@@ -58,7 +58,9 @@ function mitPermissionText(directory) {
 }
 
 class LicenseBannerPlugin {
-    constructor({ title, copyright, license, url }) {
+    /** `notices` names a file with further notices for a script, such as those of the Rust crates. */
+    constructor({ title, copyright, license, url, notices = {} }) {
+        this.notices = notices;
         this.header = [title, `${copyright} — ${license}`, url];
     }
 
@@ -69,19 +71,21 @@ class LicenseBannerPlugin {
                 // keeps it as the /*! comment it is.
                 { name: PLUGIN, stage: Compilation.PROCESS_ASSETS_STAGE_ADDITIONS },
                 () => {
-                    const banner = this.banner(compilation);
                     for (const chunk of compilation.chunks)
                         for (const file of chunk.files)
                             if (file.endsWith('.js'))
-                                compilation.updateAsset(file, (old) => new sources.ConcatSource(banner, '\n', old));
+                                compilation.updateAsset(
+                                    file,
+                                    (old) => new sources.ConcatSource(this.banner(compilation, chunk, file), '\n', old)
+                                );
                 }
             );
         });
     }
 
-    banner(compilation) {
+    banner(compilation, chunk, file) {
         const roots = new Set();
-        for (const module of compilation.modules)
+        for (const module of compilation.chunkGraph.getChunkModules(chunk))
             for (const inner of module.modules ?? [module])
                 if (inner.resource) {
                     const root = packageRootOf(inner.resource);
@@ -118,6 +122,8 @@ class LicenseBannerPlugin {
                 '',
                 mitPermissionText(mitSource)
             );
+
+        if (this.notices[file]) lines.push('', fs.readFileSync(this.notices[file], 'utf8').trim());
 
         const body = lines.join('\n').replaceAll('*/', '* /');
         return `/*!\n${body

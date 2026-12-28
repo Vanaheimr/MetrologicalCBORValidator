@@ -1,10 +1,10 @@
-// Serves dist/ over HTTP, the way a web server would after the three files
-// were copied onto it. No dependencies, so the browser tests and the local
+// Serves dist/ over HTTP, the way a web server would after its files were
+// copied onto it. No dependencies, so the browser tests and the local
 // preview need nothing beyond Node itself.
 
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { extname, join, resolve, sep } from 'node:path';
+import { basename, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = process.env.VALIDATOR_COVERAGE_DIR
@@ -19,9 +19,10 @@ const contentTypes = {
 };
 
 // The policy of the page does not cover its worker, which only obeys the header
-// it is served with. Send the same policy with every file, as a host should.
-async function contentSecurityPolicy() {
-    const html = await readFile(join(root, 'index.html'), 'utf8').catch(() => '');
+// it is served with. Send the policy of its page with every file, as a host should.
+async function contentSecurityPolicy(file) {
+    const page = basename(file).startsWith('second-opinion.') ? 'second-opinion.html' : 'index.html';
+    const html = await readFile(join(root, page), 'utf8').catch(() => '');
     const policy = /http-equiv="Content-Security-Policy"\s+content="([^"]+)"/.exec(html)?.[1];
     return policy ? { 'Content-Security-Policy': `${policy}; frame-ancestors 'none'` } : {};
 }
@@ -41,7 +42,7 @@ createServer(async (request, response) => {
             'Content-Type': contentTypes[extname(file)] ?? 'application/octet-stream',
             'Cache-Control': 'no-cache',
             'X-Content-Type-Options': 'nosniff',
-            ...(await contentSecurityPolicy()),
+            ...(await contentSecurityPolicy(file)),
         });
         response.end(body);
     } catch {

@@ -37,9 +37,15 @@ release are listed by date.
 - The signed transaction of the specification is one of the examples.
 - A demo flips a single bit of a document and shows which check notices it.
   The original can be restored at any time.
+- A second opinion on a page of its own, `second-opinion.html`. It checks a
+  document with the Rust libraries as WebAssembly too and shows whether both
+  programs agree. The validator hands over the document in memory.
 
 ### Changed
 
+- The deployable files are five instead of three. `second-opinion.html` and
+  `second-opinion.js` need a policy of their own, see the README. Building them
+  needs Rust.
 - **A signature that was not checked turns the verdict into a warning**, with
   the diagnostic `WARN_COSE_SIGNATURE_UNCHECKED` and a count in the status line.
   Before, such a document was green.

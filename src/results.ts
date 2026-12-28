@@ -5,7 +5,6 @@ import type {
     Reading,
     Session,
     Signature,
-    Status,
     ValidationResult,
     ValidationError,
     VerificationInfo,
@@ -14,22 +13,10 @@ import { bytesToHex } from '@vanaheimr/metrological-cbor';
 import { isFailed, isVerified, signatureSummary } from './report.ts';
 import { renderTree } from './tree.ts';
 import { inspectBytes, type InspectOptions } from './inspector.ts';
-import { msg, type Message, signatureCount } from './i18n.ts';
+import { msg, signatureCount } from './i18n.ts';
 import { explanation } from './diagnostics-de.ts';
 import { setText } from './language.ts';
-import { $, h } from './dom.ts';
-
-export function setStatus(kind: Status, message: Message, details: string[] = []) {
-    const status = $('status');
-    status.className = `status ${kind}`;
-    status.replaceChildren(
-        h('span', 'status-icon', { ok: '✓', warn: '△', error: '✕', idle: '·' }[kind] ?? ''),
-        h('span', 'status-message', message),
-        ...details.map((text) =>
-            h('span', 'status-chip', text === 'decoded leniently' ? msg(text, 'tolerant dekodiert') : text)
-        )
-    );
-}
+import { $, h, setStatus } from './dom.ts';
 
 type Jump = (index: number) => void;
 

@@ -587,7 +587,7 @@ button.copy:hover {
     gap: 8px;
     flex-wrap: wrap;
 }
-.actions:has(button:not([hidden])) {
+.actions:has(:not([hidden])) {
     margin-top: 10px;
 }
 #tamper {
@@ -895,7 +895,7 @@ pre.json {
     border-bottom: 1px solid var(--border-soft);
 }
 
-.sig-key label {
+:is(.sig-key, .opinion-keys) label {
     display: block;
     font-size: 0.85rem;
     font-weight: 600;
@@ -926,7 +926,7 @@ textarea#verifyKey::placeholder {
     opacity: 1;
 }
 
-.sig-key .time-label {
+:is(.sig-key, .opinion-keys) .time-label {
     margin-top: 12px;
 }
 .time-field {
@@ -1263,4 +1263,73 @@ textarea#verifyKey::placeholder {
     .panel pre {
         max-height: 320px;
     }
+}
+
+/* --------------------------------------------------------------------------
+   Second opinion
+   -------------------------------------------------------------------------- */
+
+a.action {
+    text-decoration: none;
+}
+.opinion-keys {
+    margin-top: 12px;
+}
+.opinion-text {
+    margin: 0;
+    padding: 10px 14px 0;
+    font-size: 0.88rem;
+    overflow-wrap: anywhere;
+}
+ol.opinion-text {
+    padding-left: 34px;
+    color: var(--muted);
+}
+.opinion-table {
+    margin-top: 10px;
+    overflow-x: auto;
+}
+.opinion-table table {
+    width: 100%;
+    min-width: 620px;
+    border-collapse: collapse;
+    font-size: 0.85rem;
+}
+.opinion-table :is(th, td) {
+    padding: 7px 14px;
+    border-top: 1px solid var(--border-soft);
+    text-align: left;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+}
+.opinion-table thead th {
+    color: var(--muted);
+    font-weight: 600;
+}
+.opinion-table tbody th {
+    width: 32%;
+    font-weight: 500;
+}
+.opinion-table td.agreement {
+    white-space: nowrap;
+}
+.opinion-table .differs {
+    background: var(--error-bg);
+}
+.opinion-table .differs .agreement {
+    color: var(--error-fg);
+    font-weight: 600;
+}
+.opinion-help {
+    max-width: 78ch;
+    margin-top: 24px;
+    color: var(--muted);
+    font-size: 0.88rem;
+}
+.opinion-help h2 {
+    color: var(--text);
+    font-size: 1rem;
+}
+.opinion-help li {
+    margin: 6px 0;
 }

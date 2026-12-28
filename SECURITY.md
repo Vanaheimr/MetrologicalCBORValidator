@@ -31,6 +31,8 @@ security issues, not merely bugs:
   and so does an exported report with raw documents or key material.
 - **Code or markup in a document that the page runs or renders.** Everything in
   a document is text.
+- **A second opinion that hides a difference.** The page shows agreement although
+  the two programs came to different results, or although one of them did not run.
 - **Input that gets around the limits.** Each run has limits for size, nesting,
   items and output and ends after ten seconds.
 
@@ -41,6 +43,8 @@ security issues, not merely bugs:
   chain leads only to the certificates you supply.
 - It does not verify MACs, decrypt messages or verify every kind of
   countersignature. It says so with a warning.
+- A second opinion uncovers errors in one of the two programs. It does not
+  protect against a changed page, which could fake both results.
 - Whoever serves the page can change it. Build it yourself or use a host you
   trust. The [README](README.md#content-security-policy) names the HTTP header
   that also covers the worker.
@@ -51,6 +55,10 @@ security issues, not merely bugs:
   [MetrologicalCBOR.TS](https://github.com/Vanaheimr/MetrologicalCBOR.TS/blob/master/SECURITY.md)
 - COSE and X.509:
   [COSE.TS](https://github.com/Vanaheimr/COSE.TS/blob/master/SECURITY.md)
-- The cryptographic primitives: the `@noble` libraries
+- The Rust libraries of the second opinion:
+  [COSE.RS](https://github.com/Vanaheimr/COSE.RS) and
+  [MetrologicalCBOR.RS](https://github.com/Vanaheimr/MetrologicalCBOR.RS)
+- The cryptographic primitives: the `@noble` libraries, and in Rust the crates
+  that `rust/second-opinion/Cargo.lock` lists
 
 If you are unsure where an issue belongs, report it here.

@@ -46,7 +46,7 @@ const MAX_SIGNATURES = 256;
 
 // The library allows 64 signatures in one message unless told otherwise. The
 // budget of this page covers the whole document and is checked before parsing.
-const PARSE_LIMITS = { ...DEFAULT_COSE_LIMITS, maxSignatures: MAX_SIGNATURES };
+export const PARSE_LIMITS = { ...DEFAULT_COSE_LIMITS, maxSignatures: MAX_SIGNATURES };
 
 const tooManySignatures = () => limit(msg('More than 256 signatures.', 'Mehr als 256 Signaturen.'));
 
@@ -59,6 +59,7 @@ function readOneKey(bytes: Uint8Array) {
     if (bytes[0] === 0x30) {
         const certificate = X509Certificate.parse(bytes);
         return {
+            bytes,
             key: certificate.publicKey,
             anchor: certificate,
             kid: null,
@@ -69,6 +70,7 @@ function readOneKey(bytes: Uint8Array) {
     const key = CoseKey.parse(bytes);
     const kid = key.keyIdentifier ? (printableBytes(key.keyIdentifier) ?? bytesToHex(key.keyIdentifier)) : null;
     return {
+        bytes,
         key: key.isPrivate ? key.publicKey() : key,
         anchor: null,
         kid: key.keyIdentifier,
@@ -87,7 +89,7 @@ function readOneKey(bytes: Uint8Array) {
  * stand anywhere; other keys, as hexadecimal or Base64, are separated by an
  * empty line, or stand one per line.
  */
-function readVerificationKey(keyText: string | null): VerificationKeys {
+export function readVerificationKey(keyText: string | null): VerificationKeys {
     const text = boundedKeyText(keyText);
     if (text === null)
         limit(
@@ -257,7 +259,11 @@ const CERTIFICATE_LABELS = [label(HeaderLabel.x5Chain), label(HeaderLabel.x5T)];
  * trusted. Reading it is what a `crit` that names x5chain demands. One that
  * names x5t demands more: the thumbprint has to match the certificate.
  */
-function verifyBesideChain(signer: Signer, chain: CoseCertificateChain, key: CoseKey): Verification {
+export function verifyBesideChain(
+    signer: Pick<Signer, 'source' | 'verify'>,
+    chain: CoseCertificateChain,
+    key: CoseKey
+): Verification {
     const { source } = signer;
     if (source.protectedHeader.critical?.some((each) => sameLabel(each, label(HeaderLabel.x5T)))) {
         try {

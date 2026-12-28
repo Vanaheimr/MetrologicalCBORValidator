@@ -1,5 +1,6 @@
 node_modules/
 dist/
+rust/second-opinion/target/
 test-results/
 playwright-report/
 coverage/

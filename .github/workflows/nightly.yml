@@ -31,6 +31,10 @@ jobs:
         # cryptography that breaks the build surfaces here first.
         run: npm install --no-package-lock
 
+      - name: Add the WebAssembly target for Rust
+        # For the second opinion page. The runners come with Rust itself.
+        run: rustup target add wasm32-unknown-unknown
+
       - name: Install Chromium, Firefox and WebKit
         run: npx playwright install --with-deps chromium firefox webkit
 
@@ -65,6 +69,12 @@ jobs:
         run: |
           npm ls @vanaheimr/metrological-cbor @vanaheimr/cose
           { echo '```'; npm ls @vanaheimr/metrological-cbor @vanaheimr/cose; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Take the newest commits of the Rust libraries
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo update --manifest-path rust/second-opinion/Cargo.toml
+          grep -A 2 -E '^name = "(metrological-cbor|vanaheimr-cose)"' rust/second-opinion/Cargo.lock | tee -a "$GITHUB_STEP_SUMMARY"
 
       - run: npx playwright install --with-deps chromium
       - run: npm run verify

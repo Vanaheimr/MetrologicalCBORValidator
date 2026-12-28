@@ -3,5 +3,5 @@
   "compilerOptions": {
     "lib": ["ES2023", "WebWorker"]
   },
-  "include": ["src/worker.ts"]
+  "include": ["src/worker.ts", "src/opinion.ts"]
 }

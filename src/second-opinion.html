@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <!-- As strict as the policy of index.html, except that this page may run WebAssembly. -->
+        <meta
+            http-equiv="Content-Security-Policy"
+            content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'"
+        />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="color-scheme" content="light dark" />
+        <meta
+            name="description"
+            data-de-content="Prüft ein CBOR-Dokument mit zwei unabhängig geschriebenen Programmen und zeigt, ob sie zum selben Ergebnis kommen."
+            content="Checks a CBOR document with two programs written independently and shows whether they come to the same result."
+        />
+
+        <title data-de="Zweitmeinung – Validator für metrologisches CBOR">
+            Second opinion – Metrological CBOR Validator
+        </title>
+
+        <link
+            rel="icon"
+            href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230e7490'/%3E%3Ctext x='32' y='42' font-family='monospace' font-size='26' font-weight='bold' fill='white' text-anchor='middle'%3EmC%3C/text%3E%3C/svg%3E"
+        />
+        <link rel="stylesheet" href="styles.css" />
+
+        <script src="second-opinion.js" defer></script>
+    </head>
+    <body>
+        <header class="site-header">
+            <div class="wrap">
+                <div class="headline">
+                    <h1>
+                        <span data-de="Zweitmeinung">Second opinion</span>
+                        <span class="thin">Validator</span>
+                    </h1>
+                    <label class="language"
+                        ><span data-de="Sprache">Language</span
+                        ><select id="language">
+                            <option lang="en" value="en">English</option>
+                            <option lang="de" value="de">Deutsch</option>
+                        </select></label
+                    >
+                </div>
+                <p
+                    class="tagline"
+                    data-de="Zwei Programme prüfen dasselbe Dokument: die TypeScript-Bibliotheken des Validators und die Rust-Bibliotheken als WebAssembly. Alle Daten bleiben in Ihrem Browser."
+                >
+                    Two programs check the same document: the TypeScript libraries of the validator, and the Rust
+                    libraries as WebAssembly. Everything runs locally in your browser. Nothing is uploaded.
+                </p>
+            </div>
+        </header>
+
+        <main class="wrap">
+            <p><a href="index.html" data-de="← Zum Validator">← Back to the validator</a></p>
+            <section class="input-panel">
+                <div class="input-head">
+                    <label for="input" data-de="CBOR-Eingabe — hexadezimal oder Base64"
+                        >CBOR input — hexadecimal or Base64</label
+                    >
+                    <button id="cancelRun" type="button" class="ghost" hidden data-de="Abbrechen">Cancel</button>
+                    <button id="clearInput" type="button" class="ghost" data-de="Leeren">Clear</button>
+                </div>
+                <textarea
+                    id="input"
+                    spellcheck="false"
+                    autocomplete="off"
+                    autocapitalize="off"
+                    data-de-placeholder="CBOR hexadezimal einfügen oder im Validator „Zweitmeinung einholen“ wählen"
+                    placeholder="Paste CBOR as hexadecimal, or choose “Get a second opinion” in the validator"
+                ></textarea>
+                <p id="handoverNote" class="input-note" hidden></p>
+                <div class="opinion-keys">
+                    <label for="verifyKey">
+                        <span data-de="Prüfschlüssel">Verification keys</span>
+                        <span
+                            class="unit-note"
+                            data-de="— COSE_Key oder X.509-Zertifikat, je Zeile eines. Ein Zertifikat ist auch Vertrauensanker."
+                            >— a COSE_Key or an X.509 certificate, one per line. A certificate is also a trust
+                            anchor.</span
+                        >
+                    </label>
+                    <textarea
+                        id="verifyKey"
+                        rows="3"
+                        spellcheck="false"
+                        autocomplete="off"
+                        autocapitalize="off"
+                    ></textarea>
+                    <label for="validationTime" class="time-label">
+                        <span data-de="Prüfzeitpunkt (UTC)">Validation time (UTC)</span>
+                        <span class="unit-note" data-de="— für Zertifikatsketten. Ohne Angabe gilt die aktuelle Zeit."
+                            >— for certificate chains. Leave it empty for the current time.</span
+                        >
+                    </label>
+                    <div class="time-field">
+                        <input
+                            type="datetime-local"
+                            id="validationTime"
+                            placeholder="2030-12-31 23:59"
+                            min="1970-01-01T00:00"
+                            max="9999-12-31T23:59"
+                            autocomplete="off"
+                        />
+                    </div>
+                </div>
+                <div id="status" class="status idle" role="status">Waiting for input …</div>
+            </section>
+
+            <section id="opinion" class="panel" hidden>
+                <div class="panel-head">
+                    <h2 data-de="Vergleich">Comparison</h2>
+                </div>
+                <p class="opinion-text">
+                    <strong data-de="Urteil des Validators:">Verdict of the validator:</strong>
+                    <span id="validatorVerdict"></span>
+                </p>
+                <ol id="opinionKeys" class="opinion-text" aria-label="Keys" data-de-aria-label="Schlüssel"></ol>
+                <div
+                    class="opinion-table"
+                    tabindex="0"
+                    role="region"
+                    aria-label="Comparison of the results"
+                    data-de-aria-label="Vergleich der Ergebnisse"
+                >
+                    <table>
+                        <thead>
+                            <tr>
+                                <th scope="col" data-de="Prüfung">Check</th>
+                                <th scope="col" data-de="Vergleich">Comparison</th>
+                                <th scope="col">TypeScript</th>
+                                <th scope="col">Rust</th>
+                            </tr>
+                        </thead>
+                        <tbody id="opinionRows"></tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section class="opinion-help">
+                <h2 data-de="Was die Zweitmeinung aussagt">What a second opinion tells you</h2>
+                <ul>
+                    <li
+                        data-de="Sie deckt Programmfehler auf. Beide Programme benutzen eigenen Code und eigene Kryptografie-Bibliotheken. Ein Fehler in einem davon fällt als Unterschied auf."
+                    >
+                        It uncovers programming errors. Both programs use their own code and their own cryptography
+                        libraries, so an error in one of them shows up as a difference.
+                    </li>
+                    <li
+                        data-de="Übereinstimmung allein ist kein gutes Zeichen. Beide können sich auch einig sein, dass eine Signatur falsch ist. Maßgeblich bleibt das Urteil des Validators."
+                    >
+                        Agreement alone is no good news. Both may also agree that a signature is wrong. The verdict of
+                        the validator still counts.
+                    </li>
+                    <li
+                        data-de="Sie schützt nicht vor einer manipulierten Seite, denn diese könnte beide Ergebnisse fälschen. Auch ein Missverständnis der Spezifikation, das beide Programme teilen, bleibt unbemerkt."
+                    >
+                        It does not protect against a manipulated page, which could fake both results. A
+                        misunderstanding of the specification that both programs share stays unnoticed as well.
+                    </li>
+                    <li
+                        data-de="Bei wenigen Sonderfällen von Ed25519 und Ed448 sind sich die Programme bekanntermaßen uneinig. Gewöhnlich erzeugte Signaturen betrifft das nicht."
+                    >
+                        The programs are known to disagree on a few special cases of Ed25519 and Ed448. Signatures made
+                        in the ordinary way are not affected.
+                    </li>
+                </ul>
+            </section>
+        </main>
+
+        <footer class="site-footer">
+            <div class="wrap">
+                <p>
+                    TypeScript:
+                    <a href="https://www.npmjs.com/package/@vanaheimr/metrological-cbor" rel="noopener"
+                        >@vanaheimr/metrological&#8209;cbor</a
+                    >
+                    <span id="mcborVersion"></span>,
+                    <a href="https://www.npmjs.com/package/@vanaheimr/cose" rel="noopener">@vanaheimr/cose</a>
+                    <span id="coseVersion"></span>
+                </p>
+                <p>
+                    Rust:
+                    <a href="https://github.com/Vanaheimr/MetrologicalCBOR.RS" rel="noopener">MetrologicalCBOR.RS</a>
+                    <span id="rustMcborVersion"></span>,
+                    <a href="https://github.com/Vanaheimr/COSE.RS" rel="noopener">COSE.RS</a>
+                    <span id="rustCoseVersion"></span>
+                </p>
+            </div>
+        </footer>
+    </body>
+</html>

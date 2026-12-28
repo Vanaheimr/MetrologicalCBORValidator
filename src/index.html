@@ -2,7 +2,7 @@
 <html lang="en">
     <head>
         <meta charset="utf-8" />
-        <!-- The page needs nothing but its own two files, so nothing else is allowed. -->
+        <!-- The page needs nothing but its own script and style sheet, so nothing else is allowed. -->
         <meta
             http-equiv="Content-Security-Policy"
             content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'"
@@ -154,6 +154,16 @@
                     <button id="exportReport" class="action" type="button" hidden data-de="Bericht exportieren (JSON)">
                         Export report (JSON)
                     </button>
+                    <a
+                        id="secondOpinion"
+                        class="action"
+                        href="second-opinion.html"
+                        target="_blank"
+                        rel="opener"
+                        hidden
+                        data-de="Zweitmeinung einholen"
+                        >Get a second opinion</a
+                    >
                 </div>
                 <details id="tamper" hidden>
                     <summary data-de="Manipulation ausprobieren">Try a manipulation</summary>

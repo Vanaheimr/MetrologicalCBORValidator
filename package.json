@@ -7,7 +7,8 @@
     "node": ">=24.11.0"
   },
   "scripts": {
-    "build": "npm run typecheck && webpack",
+    "build": "npm run typecheck && npm run build:rust && webpack",
+    "build:rust": "node scripts/build-rust.mjs",
     "watch": "webpack --watch",
     "serve": "node scripts/serve.mjs",
     "check:dist": "node scripts/check-dist.mjs",
@@ -19,7 +20,7 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.worker.json",
     "test:unit": "node --experimental-strip-types --test \"tests/*.test.mjs\"",
     "coverage": "node scripts/coverage.mjs && node scripts/check-coverage.mjs",
-    "verify": "npm run lint && npm run format:check && npm run test:unit && npm run build && npm run check:dist && npm test"
+    "verify": "npm run lint && npm run format:check && npm run build && npm run check:dist && npm run test:unit && npm test"
   },
   "author": "",
   "license": "Apache-2.0",

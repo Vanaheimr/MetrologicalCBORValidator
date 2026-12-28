@@ -230,7 +230,7 @@ Schema validation alone cannot establish that the input or signatures are genuin
 
 The schema accepts earlier version 1 reports without `diagnostics` or
 `document.certificateTime`. Current exports always include both. All objects have closed property sets.
-The schema and Ajv stay outside the three files deployed to the browser.
+The schema and Ajv stay outside the files deployed to the browser.
 
 ## Checking a charging session
 
@@ -279,6 +279,38 @@ Every change starts from the original, which **Restore the original** brings
 back. The status line marks a changed document, and the page offers neither
 its download nor its report.
 
+## Getting a second opinion
+
+**Get a second opinion** below the status line opens `second-opinion.html`. It
+checks the same document with two programs that were written independently: the
+TypeScript libraries of the validator and the Rust libraries
+[MetrologicalCBOR.RS](https://github.com/Vanaheimr/MetrologicalCBOR.RS) and
+[COSE.RS](https://github.com/Vanaheimr/COSE.RS), built as WebAssembly. A table
+compares
+
+- whether the document can be read and whether its encoding is deterministic,
+- the text of every reading,
+- which of the supplied keys confirm each signature and countersignature,
+- whether a signature matches the certificate it carries, and whether the chain
+  leads to a certificate you supplied.
+
+The validator hands over the original bytes, the keys, the external payload and
+the chosen validation time. They stay in memory and never become part of an
+address. You can also open the page directly and paste a document.
+
+A difference is an error, and the page does not settle it in favour of one
+program. If both agree, the colour is that of the validator's own verdict,
+because both may also agree that a signature is wrong. The page does not compare
+what the validator lists as unchecked, nor the charging session.
+
+A second opinion uncovers programming errors. It does not protect against a
+manipulated page, which could fake both results, or against a misunderstanding
+of the specification that both programs share.
+
+Some differences are known. COSE.RS refuses Ed25519 and Ed448 signatures with
+points of small order, which COSE.TS accepts. Signatures made in the ordinary way
+have none. The Rust codec reads only maps whose keys are integers or texts.
+
 ## Processing limits
 
 Expand **Processing limits** to set the UTF-8 size of the pasted text
@@ -303,7 +335,12 @@ does not determine whether the document is valid.
 
 ## Building
 
-Use Node.js 24.11.0 or newer with npm.
+Use Node.js 24.11.0 or newer with npm. The second opinion also needs
+[Rust](https://rustup.rs/) 1.89 or newer with the WebAssembly target:
+
+```
+rustup target add wasm32-unknown-unknown
+```
 
 The validator and COSE share one copy of `@vanaheimr/metrological-cbor`
 so both use the same CBOR error class. After updating either library,
@@ -314,36 +351,52 @@ npm ci
 npm run build
 ```
 
-Webpack writes exactly three static assets to `dist/`:
+`npm run build:rust` builds `rust/second-opinion` as WebAssembly. `Cargo.lock`
+pins both Rust libraries to a commit. Webpack then writes exactly five static
+assets to `dist/`:
 
 ```
 dist/index.html
 dist/styles.css
 dist/validator.js
+dist/second-opinion.html
+dist/second-opinion.js
 ```
 
-Serve the three files together over HTTP or HTTPS. The page loads
+Serve the files together over HTTP or HTTPS. The WebAssembly module is part of
+`second-opinion.js`, which is why that file is large (about 550 KB compressed).
+The validator itself never loads it. The page loads
 `validator.js` again as a same-origin Web Worker for decoding, conversion
 and signature verification. Opening the HTML directly via `file://` can
-block the worker. There is no backend. Because the page is only those three files, the
-copyright and license notices of everything bundled into `validator.js` —
-the Vanaheimr packages (Apache-2.0) and the `@noble` cryptography (MIT) — are
-generated into its head at build time, from the LICENSE and NOTICE files of
-exactly the packages webpack bundled.
+block the worker. There is no backend. Because nothing else is deployed, the copyright and
+license notices of everything bundled into a script are generated into its head
+at build time, from the LICENSE and NOTICE files of exactly the packages webpack
+bundled: the Vanaheimr packages (Apache-2.0) and the `@noble` cryptography (MIT),
+and in `second-opinion.js` also the Rust crates (MIT, BSD-3-Clause and
+Apache-2.0).
 
 ### Content Security Policy
 
 `index.html` contains a policy that allows the page's own script, worker and
 stylesheet and nothing else. The browser refuses every other connection of
 the page, including uploads. A worker does not inherit this policy. It obeys
-the HTTP header sent with `validator.js`. Send the same policy with all three
-files to cover the worker and to keep other sites from framing the page:
+the HTTP header sent with `validator.js`. Send the same policy with `index.html`,
+`styles.css` and `validator.js` to cover the worker and to keep other sites from
+framing the page:
 
 ```
 Content-Security-Policy: default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'
 ```
 
-`npm run serve` sends this header. A stricter policy of your own must still
+`second-opinion.html` differs in one point: it may run WebAssembly. It cannot
+connect to anything either. Send this policy with `second-opinion.html` and
+`second-opinion.js` only, so that the validator keeps the stricter one:
+
+```
+Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'
+```
+
+`npm run serve` sends these headers. A stricter policy of your own must still
 allow same-origin workers.
 
 `npm run watch` rebuilds on change during development, and `npm run serve`
@@ -356,14 +409,14 @@ npx playwright install chromium
 npm run verify
 ```
 
-`verify` runs the following checks before building the page.
+`verify` runs the following checks and builds the pages.
 
 | Command | Purpose |
 | --- | --- |
 | `npm run lint` | ESLint for application, tooling and test code |
 | `npm run format:check` | Prettier check. Use `npm run format` to apply the formatting |
 | `npm run typecheck` | Strict TypeScript checks for the application and the worker with the Vanaheimr types |
-| `npm run test:unit` | Standalone Node tests for worker responses, conversion, limits, offsets, reporting and schema validation |
+| `npm run test:unit` | Standalone Node tests for worker responses, conversion, limits, offsets, reporting, schema validation and the second opinion. It needs the output of `npm run build:rust` |
 
 The application uses TypeScript throughout `src/`. Webpack bundles the
 TypeScript sources directly. Node runs the same modules in the unit tests.
@@ -378,7 +431,11 @@ types. `validation.ts` coordinates decoding, readings and signature checks.
 `signatures.ts` delegates cryptography to COSE. The page renders the result
 through `results.ts`, `tree.ts` and `inspector.ts`.
 
-After building, `verify` checks that `dist/` holds exactly the three deployable files,
+`second-opinion.ts` does the same for the second opinion page. `opinion.ts` asks
+the TypeScript libraries and `rust/second-opinion/src/lib.rs` the Rust libraries
+the same questions in the same order, and `opinion.ts` compares the answers.
+
+After building, `verify` checks that `dist/` holds exactly the five deployable files,
 loads nothing from another host, sets its Content Security Policy and carries its license notices, and then drives the built page in a real
 browser with [Playwright](https://playwright.dev): the worked examples of the
 codec's README decode to the readings they document, malformed and
@@ -427,11 +484,13 @@ separate artifact after the checks pass.
 **Nightly** runs what nobody waits for: all three browser engines with every
 dependency resolved afresh without the lock file, the newest published
 `@vanaheimr/metrological-cbor` and `@vanaheimr/cose` even where their next
-0.x minor lies outside the caret ranges, and `npm audit`.
+0.x minor lies outside the caret ranges, the newest commits of the Rust
+libraries, and `npm audit`.
 
 **Dependabot** opens the pull requests that follow: daily for npm — the two
 Vanaheimr packages together in one, since COSE re-exports the codec, and the
-build and test tooling in another — and weekly for the GitHub Actions.
+build and test tooling in another — and weekly for the Rust crates and the
+GitHub Actions.
 
 ## License
 

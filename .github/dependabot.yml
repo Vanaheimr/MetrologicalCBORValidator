@@ -18,6 +18,17 @@ updates:
       build-and-test:
         dependency-type: development
 
+  - package-ecosystem: cargo
+    directory: /rust/second-opinion
+    schedule:
+      interval: weekly
+    groups:
+      # COSE.RS builds on the codec, so both have to move in one step. The other
+      # crates come with them.
+      crates:
+        patterns:
+          - '*'
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

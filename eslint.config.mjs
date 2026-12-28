@@ -3,7 +3,7 @@ import globals from 'globals';
 import { stripTypeScriptTypes } from 'node:module';
 
 export default [
-    { ignores: ['dist/**', 'test-results/**', 'playwright-report/**', 'coverage/**'] },
+    { ignores: ['dist/**', 'test-results/**', 'playwright-report/**', 'coverage/**', 'rust/**'] },
     js.configs.recommended,
     { files: ['tests/**/*.spec.mjs'], languageOptions: { globals: globals.browser } },
     {
@@ -21,6 +21,8 @@ export default [
                 __APP_VERSION__: 'readonly',
                 __MCBOR_VERSION__: 'readonly',
                 __COSE_VERSION__: 'readonly',
+                __RUST_MCBOR_VERSION__: 'readonly',
+                __RUST_COSE_VERSION__: 'readonly',
             },
         },
     },

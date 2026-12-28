@@ -16,6 +16,7 @@ import { rootCertificates } from 'node:tls';
 import { bytesToHex, hexToBytes, jsonTextToMcbor } from '@vanaheimr/metrological-cbor';
 import { CoseSign, CoseSign1, CoseKey, CoseCurves, CoseAlgorithms } from '@vanaheimr/cose';
 import { signedRecord, publicKeys } from './fixtures/signed-record.mjs';
+import { smallOrderSignature } from './fixtures/small-order-signature.mjs';
 import { assertCurrentReport } from './report-schema.mjs';
 import {
     withUnprotectedChain,
@@ -56,17 +57,22 @@ const flipLastDigit = (hex) => hex.slice(0, -1) + (hex.endsWith('0') ? '1' : '0'
 const test = base.extend({
     page: async ({ page }, use) => {
         const problems = [];
-        page.on('pageerror', (error) => problems.push(`pageerror: ${error.message}`));
-        page.on('console', (message) => {
-            if (message.type() === 'error') problems.push(`console.error: ${message.text()}`);
-        });
+        const watch = (each) => {
+            each.on('pageerror', (error) => problems.push(`pageerror: ${error.message}`));
+            each.on('console', (message) => {
+                if (message.type() === 'error') problems.push(`console.error: ${message.text()}`);
+            });
+        };
+        watch(page);
+        page.context().on('page', watch);
         await page.goto('/');
         await use(page);
         const coverageDir = process.env.VALIDATOR_COVERAGE_DIR;
-        if (coverageDir) {
-            const counters = await page.evaluate(() => globalThis.collectCoverage());
-            writeFileSync(join(coverageDir, 'raw', `browser-${randomUUID()}.json`), counters);
-        }
+        if (coverageDir)
+            for (const each of page.context().pages()) {
+                const counters = await each.evaluate(() => globalThis.collectCoverage());
+                writeFileSync(join(coverageDir, 'raw', `browser-${randomUUID()}.json`), counters);
+            }
         expect(problems, 'no page errors or console errors').toEqual([]);
     },
 });
@@ -1538,3 +1544,180 @@ for (const [name, type] of [
         await expect(page.locator('#removePayload')).toBeHidden();
     });
 }
+
+test.describe('second opinion', () => {
+    const rows = (page) => page.locator('#opinionRows tr');
+    const openOpinion = async (page) => {
+        const [opened] = await Promise.all([page.waitForEvent('popup'), page.locator('#secondOpinion').click()]);
+        return opened;
+    };
+
+    test('takes the document and its keys from the validator and agrees with it', async ({ page }) => {
+        await expect(page.locator('#secondOpinion')).toBeHidden();
+        await page.getByRole('button', { name: 'Signed transaction' }).click();
+        const opinion = await openOpinion(page);
+        await expect(status(opinion)).toHaveText(/Both programs agree on all 8 results \(2 readings, 4 signatures\)/);
+        await expect(status(opinion)).toHaveClass(/ok/);
+        await expect(opinion.locator('#handoverNote')).toHaveText('Taken from the validator · 713 bytes');
+        await expect(opinion.locator('#validatorVerdict')).toContainText('4 signatures verified');
+        await expect(opinion.locator('#opinionKeys li')).toHaveCount(3);
+        await expect(rows(opinion).last()).toContainText('confirmed by key 1');
+        // The document must not end up in the address and so in the history.
+        expect(new URL(opinion.url()).pathname + new URL(opinion.url()).search).toBe('/second-opinion.html');
+    });
+
+    test('takes an external payload and forgets it once the document is edited', async ({ page }) => {
+        const key = CoseKey.fromOkpPrivateKey(CoseCurves.Ed25519, new Uint8Array(32), {
+            algorithm: CoseAlgorithms.Ed25519,
+        });
+        const message = CoseSign1.sign(hexToBytes('1801'), key, { detachPayload: true, canonicalizePayload: false });
+        await input(page).fill(bytesToHex(message.toBytes()));
+        await verifyKey(page).fill(bytesToHex(key.publicKey().toBytes()));
+        await page.locator('#payloadFile').setInputFiles({
+            name: 'payload.bin',
+            mimeType: 'application/octet-stream',
+            buffer: Buffer.from('1801', 'hex'),
+        });
+        await expect(signatures(page)).toHaveClass(/sig-verified/);
+        const opinion = await openOpinion(page);
+        await expect(opinion.locator('#handoverNote')).toContainText('with the external payload (2 bytes)');
+        await expect(rows(opinion).last()).toContainText('confirmed by key 1');
+        await opinion.locator('#input').press('End');
+        await opinion.locator('#input').pressSequentially(' ');
+        await expect(opinion.locator('#handoverNote')).toBeHidden();
+        await expect(rows(opinion).last()).toContainText('not checked, the payload is detached');
+        await expect(status(opinion)).toHaveClass(/warn/);
+    });
+
+    test('shows a disagreement in both languages without settling it', async ({ page }) => {
+        await page.goto('/second-opinion.html');
+        await input(page).fill(smallOrderSignature.message);
+        await verifyKey(page).fill(smallOrderSignature.key);
+        await expect(status(page)).toHaveClass(/error/);
+        await expect(status(page)).toContainText('The programs disagree on 1 of 3 results');
+        const different = page.locator('#opinionRows .differs');
+        await expect(different).toHaveCount(1);
+        await expect(different).toContainText('✕ disagree');
+        await expect(different).toContainText('not confirmed by any key');
+        await page.locator('#language').selectOption('de');
+        await expect(status(page)).toContainText('Die Programme sind sich bei 1 von 3 Ergebnissen uneinig');
+        await expect(different).toContainText('✕ uneinig');
+        await expect(page).toHaveTitle('Zweitmeinung – Validator für metrologisches CBOR');
+    });
+
+    test('is not green when both agree that a signature is wrong', async ({ page }) => {
+        await page.getByRole('button', { name: 'COSE-signed record' }).click();
+        await input(page).fill(flipLastDigit(await input(page).inputValue()));
+        await expect(status(page)).toHaveClass(/error/);
+        const opinion = await openOpinion(page);
+        await expect(status(opinion)).toContainText('Both programs agree');
+        await expect(status(opinion)).toHaveClass(/error/);
+        await expect(rows(opinion).last()).toContainText('not confirmed by any key');
+    });
+
+    test('reports invalid input, an incomplete time and an oversized text', async ({ page }) => {
+        await page.goto('/second-opinion.html');
+        await expect(status(page)).toContainText('Waiting for input');
+        await input(page).fill('xyz!');
+        await expect(status(page)).toContainText('No second opinion was obtained');
+        await expect(page.locator('#validatorVerdict')).toContainText('neither hexadecimal nor Base64');
+        await input(page).fill('D9ACDC83C4822018320422FF');
+        await expect(status(page)).toContainText('Both programs refuse the document');
+        await expect(status(page)).toHaveClass(/error/);
+        await input(page).fill('00'.repeat(600 * 1024));
+        await expect(status(page)).toContainText('Input text exceeds 1024 KiB');
+        await page.locator('#clearInput').click();
+        await expect(status(page)).toContainText('Waiting for input');
+        await expect(input(page)).toBeFocused();
+        await page.locator('#validationTime').evaluate((field) => (field.type = 'text'));
+        await page.locator('#validationTime').fill('2030-02-30');
+        await input(page).fill(README.fiveMilliampere);
+        await expect(status(page)).toContainText('Enter a complete validation time');
+        await page.locator('#validationTime').fill('');
+        await expect(status(page)).toContainText('agree on all 3 results (1 reading, 0 signatures)');
+    });
+
+    test('stops an unresponsive worker, can be cancelled and runs again', async ({ page }) => {
+        await page.goto('/second-opinion.html');
+        await page.clock.install();
+        await page.evaluate(() => {
+            globalThis.RealWorker = globalThis.Worker;
+            globalThis.Worker = class {
+                postMessage() {}
+                terminate() {}
+            };
+        });
+        await input(page).fill(README.fiveMilliampere);
+        await page.clock.runFor(200);
+        await expect(status(page)).toContainText('Asking both programs');
+        await page.clock.runFor(10_000);
+        await expect(status(page)).toContainText('longer than 10 seconds');
+        await input(page).press('Control+Enter');
+        await expect(page.locator('#cancelRun')).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(status(page)).toContainText('Check cancelled');
+        await page.evaluate(() => {
+            globalThis.Worker = globalThis.RealWorker;
+        });
+        await input(page).press('Control+Enter');
+        await expect(status(page)).toContainText('agree on all 3 results');
+    });
+
+    // Firefox reports the blocked module on the console, so this test does without the fixture.
+    base('may run WebAssembly but connect to nothing, and only this page may', async ({ page, baseURL }) => {
+        await page.goto('/');
+        const compiles = () =>
+            WebAssembly.compile(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])).then(
+                () => true,
+                () => false
+            );
+        expect(await page.evaluate(compiles)).toBe(false);
+        await page.goto('/second-opinion.html');
+        expect(await page.evaluate(compiles)).toBe(true);
+        for (const [file, wasm] of [
+            ['validator.js', false],
+            ['second-opinion.js', true],
+        ]) {
+            const policy = (await page.request.get(`${baseURL}/${file}`)).headers()['content-security-policy'];
+            expect(policy).toContain("connect-src 'none'");
+            expect(policy.includes("'wasm-unsafe-eval'")).toBe(wasm);
+        }
+    });
+
+    test('hands the document to a page of the same origin only', async ({ page }) => {
+        await page.getByRole('button', { name: 'COSE-signed record' }).click();
+        await expect(page.locator('#secondOpinion')).toBeVisible();
+        const answers = await page.evaluate(async () => {
+            const count = async (origin) => {
+                let answered = 0;
+                const channel = { postMessage: () => answered++ };
+                const event = new MessageEvent('message', { origin, data: { type: 'mcbor.second-opinion' } });
+                Object.defineProperty(event, 'source', { value: channel });
+                window.dispatchEvent(event);
+                return answered;
+            };
+            return [await count('https://example.org'), await count(location.origin)];
+        });
+        expect(answers).toEqual([0, 1]);
+    });
+
+    test('fits a phone and passes automated WCAG A and AA checks', async ({ page }) => {
+        test.slow();
+        await page.setViewportSize({ width: 375, height: 812 });
+        await page.goto('/second-opinion.html');
+        await input(page).fill(smallOrderSignature.message);
+        await verifyKey(page).fill(smallOrderSignature.key);
+        await expect(rows(page)).toHaveCount(3);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+        // The answer stands beside the check, not behind a horizontal scroll.
+        const { x, width } = await page.locator('#opinionRows .differs .agreement').boundingBox();
+        expect(x + width).toBeLessThanOrEqual(375);
+        for (const colorScheme of ['light', 'dark']) {
+            await page.emulateMedia({ colorScheme });
+            const { violations } = await new AxeBuilder({ page })
+                .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+                .analyze();
+            expect(violations.map((violation) => violation.id)).toEqual([]);
+        }
+    });
+});

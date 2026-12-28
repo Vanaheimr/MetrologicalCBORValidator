@@ -7,10 +7,11 @@ import { buildExamples, type Examples } from './examples.ts';
 import { selectedByte } from './inspector.ts';
 import { flipBit, snapshot } from './tamper.ts';
 import { hideDemo, markStatus, renderTamper, renderTargets, type Tamper } from './demo.ts';
-import { setStatus, showResults, showFailure, showVerificationFields, download, outputs } from './results.ts';
+import { showResults, showFailure, showVerificationFields, download, outputs } from './results.ts';
 import { msg, LocalizedError, type Message } from './i18n.ts';
 import { initLanguage, setText } from './language.ts';
-import { $, h } from './dom.ts';
+import { $, h, setStatus } from './dom.ts';
+import { HANDOVER, type Handover } from './handover.ts';
 
 const dropHint = msg(
     'Drop a binary CBOR file here or use Open .cbor.',
@@ -26,6 +27,8 @@ interface PageState {
     tamper: Tamper | null;
     // The last decoded document, while its results are shown.
     shown: Uint8Array | null;
+    // The checked document with everything its check needs, for the second opinion page.
+    handover: Handover | null;
 }
 
 const state: PageState = {
@@ -35,6 +38,7 @@ const state: PageState = {
     inputs: { decode: '', encode: '' },
     tamper: null,
     shown: null,
+    handover: null,
 };
 
 let examples: Examples = { decode: [], encode: [] };
@@ -105,7 +109,8 @@ let scriptUrl: string;
 
 function stopRun() {
     importId++;
-    state.shown = null;
+    state.shown = state.handover = null;
+    $('secondOpinion').hidden = true;
     $('downloadCbor').hidden = $('exportReport').hidden = true;
     $('downloadCbor').onclick = $('exportReport').onclick = null;
     clearTimeout(debounce);
@@ -204,6 +209,7 @@ function start() {
                 if ('error' in data) showFailure(data, options);
                 else showResults(data, options);
                 prepareReport(data);
+                offerSecondOpinion(data);
                 updateDemo(data);
             } catch (error) {
                 failRun(
@@ -337,6 +343,27 @@ function prepareReport(result: ValidationResponse) {
     );
     $('exportReport').hidden = false;
     $('exportReport').onclick = () => download('validation.json', JSON.stringify(report, null, 2), 'application/json');
+}
+
+function offerSecondOpinion({ bytes }: ValidationResponse) {
+    if (!bytes) return;
+    const decode = state.mode === 'decode';
+    state.handover = {
+        document: bytes,
+        payload: decode ? state.payload : null,
+        keyText: decode ? $('verifyKey').value : '',
+        validationTime: decode ? $('validationTime').value : '',
+    };
+    $('secondOpinion').hidden = false;
+}
+
+// The second opinion page asks for the document as soon as it is open. That keeps
+// the document in memory, while an address would end up in the browser history.
+function initHandover() {
+    window.addEventListener('message', ({ source, origin, data }) => {
+        if (origin !== location.origin || data?.type !== HANDOVER || !state.handover) return;
+        (source as Window | null)?.postMessage({ type: HANDOVER, handover: state.handover }, origin);
+    });
 }
 
 let importId = 0;
@@ -486,6 +513,7 @@ export function init(url: string) {
     setText($('dropHint'), dropHint);
     examples = buildExamples();
     initImports();
+    initHandover();
     document.querySelector<HTMLElement>('.mode-switch')?.addEventListener('keydown', (event) => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
         event.preventDefault();

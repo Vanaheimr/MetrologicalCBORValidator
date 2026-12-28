@@ -46,12 +46,16 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Add the WebAssembly target for Rust
+        # For the second opinion page. The runners come with Rust itself.
+        run: rustup target add wasm32-unknown-unknown
+
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
 
       - name: Verify
         # One command, the same one a contributor runs: build, check that dist/
-        # holds exactly the three deployable files, then drive the built page
+        # holds exactly the deployable files, then drive the built page
         # in a real browser. The script is the definition; this runs it.
         run: npm run verify
 
@@ -79,7 +83,7 @@ jobs:
           retention-days: 14
 
       - name: Publish the deployable files
-        # The three files a web server needs, from a run whose tests passed —
+        # The files a web server needs, from a run whose tests passed —
         # downloadable from the run page instead of being built by hand.
         if: matrix.os == 'ubuntu-latest' && matrix.node == '24.11.0'
         uses: actions/upload-artifact@v7

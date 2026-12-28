@@ -6,15 +6,17 @@ in the browser. Keep documents, payloads, verification keys and results local.
 
 ## Set up and run
 
-Use Node.js 24.11.0 or newer and npm from the repository root.
+Use Node.js 24.11.0 or newer, npm and Rust 1.89 or newer from the repository root.
 
 ```sh
 npm ci
+rustup target add wasm32-unknown-unknown
 npx playwright install chromium
 npm run verify
 ```
 
-- `npm run build` checks both TypeScript projects and builds the page.
+- `npm run build` checks both TypeScript projects and builds both pages.
+  It first runs `npm run build:rust`, whose output the unit tests need too.
   `npm run serve` serves the built files at http://localhost:8137/.
   Use HTTP for local testing so the validation worker can load.
 - `npm run watch` rebuilds on edits. Run `npm run typecheck` separately
@@ -35,6 +37,7 @@ npm run verify
 | Byte positions and linked selections | `src/offsets.ts`, `src/tree.ts`, `src/inspector.ts` |
 | Charging session | `src/session.ts` (free of DOM) |
 | Manipulation demo | `src/tamper.ts` (free of DOM), `src/demo.ts` |
+| Second opinion page | `src/second-opinion.ts`, `src/opinion-page.ts`, `src/opinion.ts` (free of DOM), `src/handover.ts`, `rust/second-opinion/` |
 | Diagnostics and reports | `src/errors.ts`, `src/report.ts`, `schemas/validation-report-v1.schema.json` |
 
 Use strict, erasable TypeScript in `src/`, explicit `.ts` extensions for
@@ -65,6 +68,12 @@ their existing module formats. Follow `.prettierrc.json` and `eslint.config.mjs`
   structures as unchecked signatures or notices with a warning diagnostic.
 - Keep the Content Security Policy in `src/index.html` free of other hosts
   and inline code. `scripts/serve.mjs` sends the same policy as a header.
+  Only `src/second-opinion.html` may run WebAssembly, and neither page may
+  connect to anything.
+- `src/opinion.ts` and `rust/second-opinion/src/lib.rs` ask their libraries the
+  same questions in the same order. Change both together. Show every difference
+  as an error and never decide for one side. Agreement takes the colour of the
+  validator's verdict. Leave all decoding and cryptography to the libraries.
 - Update English and German together. Static text uses `data-de` and related
   attributes in `src/index.html`. For dynamic text use `msg` from `src/i18n.ts`
   with `setText` or `h`. Check accessible names, keyboard navigation and
@@ -98,6 +107,11 @@ Record user-visible changes under `Unreleased` in `CHANGELOG.md`.
   `npm ls @vanaheimr/cose @vanaheimr/metrological-cbor`. COSE re-exports
   the codec's error class. Keep the packages on compatible version ranges
   and verify that npm resolves a single codec instance.
-- Preserve the three-file deployment contract enforced by
+- For the Rust libraries, run `cargo update` in `rust/second-opinion` and check
+  that `Cargo.lock` holds a single `metrological-cbor`. Run `cargo fmt` after
+  editing. `scripts/build-rust.mjs` fails if a crate has an unknown license.
+- Preserve the five-file deployment contract enforced by
   `scripts/check-dist.mjs`. The output consists of `index.html`, `styles.css`
-  and `validator.js` with bundled license notices. Keep runtime assets local.
+  and `validator.js`, plus `second-opinion.html` and `second-opinion.js`, with
+  bundled license notices. `validator.js` must not contain the WebAssembly
+  module. Keep runtime assets local.
