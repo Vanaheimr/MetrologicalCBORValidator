@@ -6,6 +6,9 @@
 // when the page disagrees with the library's documented encoding rather than
 // when it merely disagrees with itself.
 
+import { execFile } from 'node:child_process';
+import { createServer } from 'node:http';
+import { promisify } from 'node:util';
 import { test as base, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { createRequire } from 'node:module';
@@ -1638,6 +1641,25 @@ for (const [name, type] of [
         await expect(page.locator('#removePayload')).toBeHidden();
     });
 }
+
+test('the script for hosts accepts this server and names what is missing', async ({ baseURL }) => {
+    const check = (address) =>
+        promisify(execFile)(process.execPath, ['scripts/check-host.mjs', address, '--headers-only']).then(
+            ({ stdout }) => stdout,
+            ({ stderr }) => stderr
+        );
+    expect(await check(baseURL)).toContain('serves the validator with all headers');
+    const bare = createServer((_, response) => response.end('<!doctype html>'));
+    await new Promise((resolve) => bare.listen(0, '127.0.0.1', resolve));
+    try {
+        const missing = await check(`http://127.0.0.1:${bare.address().port}`);
+        expect(missing).toContain('validator.js is sent as nothing instead of text/javascript');
+        expect(missing).toContain('index.html lacks X-Content-Type-Options: nosniff');
+        expect(missing).toContain('index.html cannot be compared, because index.html states no policy');
+    } finally {
+        bare.close();
+    }
+});
 
 test.describe('second opinion', () => {
     const rows = (page) => page.locator('#opinionRows tr');

@@ -5,13 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-There is no tagged release yet. The version in `package.json` and in exported
-reports is 1.0.0 for every commit so far, so the entries before the first
-release are listed by date.
+Version 1.0.0 is the first release. Every build before it already calls itself
+1.0.0 as well, in the footer and in exported reports. The entries before the
+release are therefore listed by date.
 
 ## [Unreleased]
 
+## [1.0.0] - not released yet
+
+The entries compare with the state of 2026-12-22.
+
 ### Added
+
+- A [guide to hosting the page](docs/deployment.md) with settings for nginx,
+  Apache and Caddy. `scripts/check-host.mjs` checks a server.
 
 - COSE_Mac0, COSE_Mac, COSE_Encrypt0 and COSE_Encrypt messages get a warning
   that they are not checked (`WARN_COSE_NOT_CHECKED`). So do arrays that look
@@ -25,11 +32,9 @@ release are listed by date.
   the page to other hosts and every upload. The README names the header that
   covers the worker as well.
 - `SECURITY.md` and this changelog.
-
 - The time at which certificate chains have to be valid can be chosen, so that
   older messages can be checked after their certificate expired. The verdict
   names a chosen time, and reports record it as `document.certificateTime`.
-
 - A charging session is checked from its start to its end reading: signatures,
   meter, transaction, order in time and the exact amount of energy. The end
   reading may stand in a second document. A session that does not add up gets
@@ -40,7 +45,6 @@ release are listed by date.
 - A second opinion on a page of its own, `second-opinion.html`. It checks a
   document with the Rust libraries as WebAssembly too and shows whether both
   programs agree. The validator hands over the document in memory.
-
 - Signatures that cover external data (`external_aad`) can be verified. Enter
   the data in **Signatures**. A failed signature mentions the possibility, and
   data that no signature covers gets the warning

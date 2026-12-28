@@ -404,8 +404,9 @@ dist/second-opinion.html
 dist/second-opinion.js
 ```
 
-Serve the files together over HTTP or HTTPS. The WebAssembly module is part of
-`second-opinion.js`, which is why that file is large (about 550 KB compressed).
+Serve the files together over HTTP or HTTPS. [Hosting the validator](docs/deployment.md)
+has tested settings for nginx, Apache and Caddy. The WebAssembly module is part of
+`second-opinion.js`, which is why that file is large (about 600 KB compressed).
 The validator itself never loads it. The page loads
 `validator.js` again as a same-origin Web Worker for decoding, conversion
 and signature verification. Opening the HTML directly via `file://` can
@@ -532,6 +533,26 @@ libraries, and `npm audit`.
 Vanaheimr packages together in one, since COSE re-exports the codec, and the
 build and test tooling in another — and weekly for the Rust crates and the
 GitHub Actions.
+
+## Releasing
+
+The version in `package.json` appears in the footer, the license banners and
+exported reports. It follows [Semantic Versioning](https://semver.org/). A
+change that existing reports or the hosting settings do not survive is a major
+one.
+
+1. Set the version with `npm version <version> --no-git-tag-version`.
+2. In `CHANGELOG.md`, move the entries under `Unreleased` to the version and
+   date it.
+3. Commit, push and wait until **CI** and **Nightly** have passed for exactly
+   this commit. Start **Nightly** by hand for it.
+4. Download the artifact `MetrologicalCBORValidator` of that CI run. Release
+   these files rather than a build of your own, because they are the tested
+   ones.
+5. Tag the commit as `v<version>` and push the tag to every remote.
+6. Create the release on GitHub with the archive, its SHA-256 checksum and the
+   section of the changelog.
+7. Update the hosted page and check it with `scripts/check-host.mjs`.
 
 ## License
 

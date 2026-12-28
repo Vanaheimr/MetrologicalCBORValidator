@@ -1,7 +1,7 @@
 # Metrological CBOR Validator
 
 This guide applies to the whole repository. Read `README.md` for user-facing
-behaviour, processing limits and the report format. The app runs entirely
+behaviour, processing limits, the report format and the release steps. The app runs entirely
 in the browser. Keep documents, payloads, verification keys and results local.
 
 ## Set up and run
@@ -69,6 +69,7 @@ their existing module formats. Follow `.prettierrc.json` and `eslint.config.mjs`
   structures as unchecked signatures or notices with a warning diagnostic.
 - Keep the Content Security Policy in `src/index.html` free of other hosts
   and inline code. `scripts/serve.mjs` sends the same policy as a header.
+  `README.md` and `docs/deployment.md` quote it. Change them together.
   Only `src/second-opinion.html` may run WebAssembly, and neither page may
   connect to anything.
 - `src/opinion.ts` and `rust/second-opinion/src/lib.rs` ask their libraries the

@@ -14,8 +14,9 @@ a mitigation plan within 30 days.
 
 ## Supported versions
 
-There is no tagged release yet. Only the current `master` receives fixes. If
-you host a copy of the page, build it again after an update.
+The latest release and the current `master` receive fixes. A fix is published as
+a new release. If you host a copy of the page,
+[update it](docs/deployment.md#updating) after each one.
 
 ## What counts as a vulnerability here
 
