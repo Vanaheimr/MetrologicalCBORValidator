@@ -49,6 +49,8 @@ const tags = {
     payloadStatus: 'div',
     verifyKey: 'textarea',
     keyStatus: 'div',
+    externalAad: 'input',
+    aadStatus: 'div',
     validationTime: 'input',
     currentTime: 'button',
     sigList: 'div',

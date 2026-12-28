@@ -935,7 +935,7 @@ textarea#verifyKey::placeholder {
     align-items: center;
     gap: 8px;
 }
-#validationTime {
+:is(#validationTime, #externalAad) {
     max-width: 100%;
     padding: 6px 10px;
     font: 0.85rem var(--mono);
@@ -944,10 +944,14 @@ textarea#verifyKey::placeholder {
     border: 1px solid var(--border);
     border-radius: 8px;
 }
-#validationTime:focus {
+:is(#validationTime, #externalAad):focus {
     outline: none;
     border-color: var(--accent);
     box-shadow: 0 0 0 3px var(--focus);
+}
+
+#externalAad {
+    flex: 1;
 }
 
 .key-status {

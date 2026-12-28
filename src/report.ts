@@ -7,10 +7,14 @@ export interface ReportContext {
     codec: string;
     cose: string;
     detachedBytes: number | null;
+    externalAadBytes?: number | null;
 }
 
 /** Diagnostic code of a trusted signer whose certificate is not integrity protected. */
 export const CERTIFICATE_UNPROTECTED = 'WARN_COSE_CERTIFICATE_UNPROTECTED';
+
+/** Diagnostic code if no signature covers the supplied external data. */
+export const AAD_NOT_COVERED = 'WARN_COSE_EXTERNAL_AAD_NOT_COVERED';
 
 export function isFailed(entry: Signature) {
     return entry.lines.some((line) => line.kind === 'error');
@@ -60,6 +64,7 @@ export function validationReport(context: ReportContext, result: ValidationRespo
             deterministicBytes: comparison.deterministic.length,
             firstDifference: comparison.firstDifference,
             detachedPayloadBytes: signatures.some((s) => s.detached) ? context.detachedBytes : null,
+            externalAadBytes: signatures.length ? (context.externalAadBytes ?? null) : null,
             keyError: verification.error?.en ?? null,
             certificateTime: verification.certificateTime && {
                 at: verification.certificateTime.at.toISOString(),
@@ -87,11 +92,15 @@ export function signatureSummary(signatures: Signature[], compact = false) {
     const unprotected = signatures.filter(
         (entry) => !isFailed(entry) && entry.lines.some((line) => line.code === CERTIFICATE_UNPROTECTED)
     ).length;
+    const covering = signatures.filter((entry) => entry.coversAad && !isFailed(entry)).length;
+    const uncovered = signatures.some((entry) => entry.lines.some((line) => line.code === AAD_NOT_COVERED));
     const en = [
         verified && (compact ? `${verified} verified` : `${verified} signature${verified === 1 ? '' : 's'} verified`),
         trusted && `${trusted} trusted via supplied certificate`,
         unchecked && `${unchecked} valid for embedded certificate · trust not established`,
         unprotected && `${unprotected} certificate${unprotected === 1 ? '' : 's'} not integrity protected`,
+        covering && `${covering} with the external data`,
+        uncovered && 'external data not covered by any signature',
         pending && (compact ? `${pending} not checked` : `${signatureCount(pending).en} not checked`),
         failures && `${failures} failed`,
     ]
@@ -102,6 +111,8 @@ export function signatureSummary(signatures: Signature[], compact = false) {
         trusted && `${trusted} über das angegebene Zertifikat vertrauenswürdig`,
         unchecked && `${unchecked} für das eingebettete Zertifikat gültig · Vertrauen nicht bestätigt`,
         unprotected && `${unprotected} ${unprotected === 1 ? 'Zertifikat' : 'Zertifikate'} ohne Integritätsschutz`,
+        covering && `${covering} mit den Zusatzdaten`,
+        uncovered && 'Zusatzdaten von keiner Signatur erfasst',
         pending && (compact ? `${pending} nicht geprüft` : `${signatureCount(pending).de} nicht geprüft`),
         failures && `${failures} fehlgeschlagen`,
     ]
@@ -111,7 +122,10 @@ export function signatureSummary(signatures: Signature[], compact = false) {
 }
 
 export function noticeSummary(notices: Notice[]) {
-    if (notices.length === 0) return msg('', '');
-    const names = (language: 'en' | 'de') => [...new Set(notices.map(({ name }) => name[language]))].join(', ');
-    return msg(`${names('en')} not checked`, `${names('de')} nicht geprüft`);
+    const text = (language: 'en' | 'de', suffix: string) => {
+        const names = new Set(notices.filter(({ summary }) => !summary).map(({ name }) => name[language]));
+        const others = notices.map(({ summary }) => summary?.[language]);
+        return [names.size && `${[...names].join(', ')} ${suffix}`, ...others].filter(Boolean).join(' · ');
+    };
+    return msg(text('en', 'not checked'), text('de', 'nicht geprüft'));
 }

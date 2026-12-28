@@ -86,7 +86,7 @@
 
             <section id="editor" class="input-panel" role="tabpanel" aria-labelledby="modeDecode">
                 <div class="input-head">
-                    <label id="inputLabel" for="input">CBOR input — hexadecimal or Base64</label>
+                    <label id="inputLabel" for="input">CBOR input — hexadecimal, Base64 or hexdump</label>
                     <button id="openFile" class="action" type="button" data-de=".cbor öffnen">Open .cbor</button>
                     <input
                         type="file"
@@ -291,6 +291,26 @@
                             placeholder="Optional — messages that carry their certificate (x5chain) are checked against it either way"
                         ></textarea>
                         <div id="keyStatus" class="key-status"></div>
+                        <label for="externalAad" class="time-label">
+                            <span data-de="Externe Zusatzdaten (AAD)">External data (AAD)</span>
+                            <span
+                                class="unit-note"
+                                data-de="— nur nötig, wenn beim Signieren Daten einbezogen wurden, die nicht in der Nachricht stehen. Hexadezimal, Base64 oder Text in doppelten Anführungszeichen."
+                                >— only needed if the signer included data that is not part of the message. Hexadecimal,
+                                Base64, or text in double quotes.</span
+                            >
+                        </label>
+                        <div class="time-field">
+                            <input
+                                type="text"
+                                id="externalAad"
+                                aria-describedby="aadStatus"
+                                spellcheck="false"
+                                autocomplete="off"
+                                autocapitalize="off"
+                            />
+                        </div>
+                        <div id="aadStatus" class="key-status"></div>
                         <label for="validationTime" class="time-label">
                             <span data-de="Prüfzeitpunkt (UTC)">Validation time (UTC)</span>
                             <span

@@ -32,6 +32,7 @@ npm run verify
 | Editor, imports, cancellation and exports | `src/app.ts`, `src/results.ts` |
 | Request and response types | `src/model.ts`, `src/worker.ts` |
 | Decoding, encoding and verdicts | `src/validation.ts`, `src/conversion.ts`, `src/json.ts` |
+| Pasted hexdumps, external data and private keys | `src/hexdump.ts`, `src/aad-field.ts`, `src/private-keys.ts` |
 | Limits and embedded documents | `src/limits.ts`, `src/content.ts` |
 | Measurements and COSE verification | `src/readings.ts`, `src/signatures.ts` |
 | Byte positions and linked selections | `src/offsets.ts`, `src/tree.ts`, `src/inspector.ts` |
@@ -81,7 +82,7 @@ their existing module formats. Follow `.prettierrc.json` and `eslint.config.mjs`
   report fields. Treat user-controlled content as text.
 - Keep report serialization explicit. Exclude raw documents, payloads and
   key material. Current exports include `diagnostics`. The v1 schema also
-  accepts older reports without this field or `document.certificateTime`. Check changes against the schema,
+  accepts older reports without this field, `document.certificateTime` or `document.externalAadBytes`. Check changes against the schema,
   `tests/report-schema.test.mjs` and the browser download tests.
   `npm run validate:report -- path/to/report.json` checks the report format.
 

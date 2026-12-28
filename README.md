@@ -12,7 +12,8 @@ runs locally in the browser; nothing is uploaded anywhere.
 
 Two directions, switchable on the page:
 
-- **CBOR → JSON** — paste CBOR as hexadecimal (or Base64) and get
+- **CBOR → JSON** — paste CBOR as hexadecimal (or Base64, or a
+  [hexdump or byte array](#pasting-hexdumps-and-byte-arrays)) and get
   - a validation verdict (valid deterministic encoding / well-formed but
     lenient / invalid, with the error code and specification clause),
   - every tag-44252 reading, decoded and formatted (`(230.00 ±0.12) V, k=2`),
@@ -128,6 +129,28 @@ Switching modes and choosing JSON examples preserve the imported CBOR
 file and external payload. Editing or replacing the CBOR clears the
 external payload.
 
+### Pasting hexdumps and byte arrays
+
+Besides plain hexadecimal and Base64, the CBOR input reads
+
+- hexdumps of `xxd`, `hexdump -C`, `od -t x1`, Wireshark and PowerShell's
+  `Format-Hex`,
+- byte arrays of source code such as `{ 0xD9, 0xAC }`, also with their
+  declaration,
+- `data:` URLs with Base64.
+
+The status line names the format it recognized. The addresses and the text
+column of a hexdump have to match its bytes. Otherwise the page refuses it and
+does not guess. It also refuses dumps that leave out repeated rows (`*`) and
+those that show words of several bytes, such as `hexdump` without `-C`,
+because their byte order depends on the computer.
+
+### Private keys
+
+A document that contains a COSE_Key with its private or secret part gets the
+warning `WARN_PRIVATE_KEY`. Whoever has such a document can sign or decrypt in
+the name of the key's owner. A private key in PEM is refused.
+
 ### Keyboard
 
 - Switch direction with Left, Right, Home or End on the tabs.
@@ -211,6 +234,21 @@ not mean that the message was signed at that time. Somebody who obtains the
 key of an expired certificate can sign a message today and claim an earlier
 date. Choose the time from a source you trust, not from the message alone.
 
+### External data (AAD)
+
+A signer can include data that is not part of the message (`external_aad` in
+RFC 9052), for example the number of a contract. Such a signature verifies only
+with exactly the same data, and the message does not reveal that any was used.
+If a signature fails, the page therefore mentions the possibility.
+
+Enter the data under **External data (AAD)** in **Signatures**: as hexadecimal,
+Base64, a hexdump, or as text in double quotes, which is read as UTF-8. The line
+below shows how it was read. The data applies to all signatures of the document.
+Each one is checked with the data and, where that fails, without it, and says
+whether it covers the data. If no signature covers it, the document gets the
+warning `WARN_COSE_EXTERNAL_AAD_NOT_COVERED`. An exported report records only
+the size of the data, under `document.externalAadBytes`.
+
 ### Validating an exported report
 
 The [version 1 JSON Schema](schemas/validation-report-v1.schema.json) uses
@@ -228,8 +266,8 @@ invalid CBOR can be a valid report. Inspect `verdict.kind`, `diagnostics` and
 the individual signature checks to determine the validation outcome.
 Schema validation alone cannot establish that the input or signatures are genuine.
 
-The schema accepts earlier version 1 reports without `diagnostics` or
-`document.certificateTime`. Current exports always include both. All objects have closed property sets.
+The schema accepts earlier version 1 reports without `diagnostics`,
+`document.certificateTime` or `document.externalAadBytes`. Current exports always include them. All objects have closed property sets.
 The schema and Ajv stay outside the files deployed to the browser.
 
 ## Checking a charging session
@@ -290,12 +328,13 @@ compares
 
 - whether the document can be read and whether its encoding is deterministic,
 - the text of every reading,
-- which of the supplied keys confirm each signature and countersignature,
+- which of the supplied keys confirm each signature and countersignature, and
+  whether it covers the external data,
 - whether a signature matches the certificate it carries, and whether the chain
   leads to a certificate you supplied.
 
-The validator hands over the original bytes, the keys, the external payload and
-the chosen validation time. They stay in memory and never become part of an
+The validator hands over the original bytes, the keys, the external payload, the
+external data and the chosen validation time. They stay in memory and never become part of an
 address. You can also open the page directly and paste a document.
 
 A difference is an error, and the page does not settle it in favour of one
@@ -320,7 +359,7 @@ also fit, including tags introduced by reading detection. Embedded CBOR
 shares the depth and item budgets of its parent.
 
 Each run permits 10,000 data items, 1,000 readings, 256 signatures, 256
-unchecked COSE messages and 64 KiB of verification keys. A single COSE_Sign
+unchecked COSE messages, 64 KiB of verification keys and 64 KiB of external data. A single COSE_Sign
 message may use the whole signature budget. Embedded byte strings decoded as CBOR have
 a combined 2 MiB budget. Generated text and markup are each limited to
 2,097,152 characters. The codec also applies this budget during JSON

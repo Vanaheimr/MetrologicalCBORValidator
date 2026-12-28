@@ -21,17 +21,24 @@ import { errorMessage } from './errors.ts';
 import { msg, readingCount, signatureCount, type Message } from './i18n.ts';
 import { decoderLimits, inspectDocument } from './limits.ts';
 import type { Status, ValidationRequest, ValidationResponse } from './model.ts';
-import { PARSE_LIMITS, readVerificationKey, verifyBesideChain } from './signatures.ts';
+import {
+    PARSE_LIMITS,
+    readVerificationKey,
+    verifyBesideChain,
+    withAndWithoutAad,
+    type AadVerification,
+} from './signatures.ts';
 import { handleRequest } from './worker.ts';
 
 export type OpinionRequest = Pick<
     ValidationRequest,
-    'text' | 'binary' | 'keyText' | 'payload' | 'validationTime' | 'maxDepth' | 'maxKiB'
+    'text' | 'binary' | 'keyText' | 'payload' | 'externalAad' | 'validationTime' | 'maxDepth' | 'maxKiB'
 >;
 
 interface Question {
     document: Uint8Array;
     payload: Uint8Array | null;
+    externalAad?: Uint8Array | null;
     keys: ReturnType<typeof readVerificationKey>['keys'];
     at: Date;
     maxDepth: number;
@@ -46,6 +53,9 @@ export type SignatureAnswer = { kind: string; kid: string | null } & (
           // The key of the certificate the signature carries, trusted or not.
           certificate: 'none' | 'unreadable' | 'confirmed' | 'refuted';
           trust: 'none' | 'trusted' | 'untrusted';
+          // Whether anything confirmed the signature together with the external data. Null if
+          // there is none, or nothing confirmed the signature.
+          aad?: boolean | null;
       }
 );
 
@@ -78,7 +88,14 @@ export interface Opinion {
 }
 
 /** Answers with the TypeScript libraries. `rust/second-opinion` does the same in Rust. */
-export function askTypeScript({ document, payload, keys, at, maxDepth }: Question): Answer & { paths: string[] } {
+export function askTypeScript({
+    document,
+    payload,
+    externalAad,
+    keys,
+    at,
+    maxDepth,
+}: Question): Answer & { paths: string[] } {
     const limits = decoderLimits(maxDepth);
     const paths: string[] = [];
     let value: CborValue;
@@ -107,7 +124,12 @@ export function askTypeScript({ document, payload, keys, at, maxDepth }: Questio
     ) {
         const kid = source.keyIdentifier ? bytesToHex(source.keyIdentifier).toLowerCase() : null;
         if (detached && !payload) return signatures.push({ kind, kid, state: 'no-payload' });
-        const options: VerifyOptions = detached ? { detachedPayload: payload } : {};
+        const options: VerifyOptions = { externalAad, ...(detached && { detachedPayload: payload }) };
+        let aad: boolean | null = null;
+        const confirmed = ({ verified, coversAad }: AadVerification) => {
+            if (verified && coversAad !== undefined) aad ||= coversAad;
+            return verified;
+        };
         let chain: CoseCertificateChain | null | undefined;
         let unreadable = false;
         try {
@@ -118,14 +140,14 @@ export function askTypeScript({ document, payload, keys, at, maxDepth }: Questio
         const signer = {
             source,
             verify: (key: CoseKey, understood: readonly CborValue[] = []) =>
-                verify(key, { ...options, alsoUnderstood: understood }),
+                withAndWithoutAad({ ...options, alsoUnderstood: understood }, (each) => verify(key, each)),
         };
         const confirms = (key: CoseKey) =>
-            (chain ? verifyBesideChain(signer, chain, key) : signer.verify(key)).verified;
-        return signatures.push({
+            confirmed(chain ? verifyBesideChain(signer, chain, key) : signer.verify(key));
+        const answer = {
             kind,
             kid,
-            state: 'checked',
+            state: 'checked' as const,
             keys: keys.map(({ key }) => confirms(key)),
             certificate: unreadable
                 ? 'unreadable'
@@ -137,10 +159,11 @@ export function askTypeScript({ document, payload, keys, at, maxDepth }: Questio
             trust:
                 !trust || !chain || !anchors.length
                     ? 'none'
-                    : trust(anchors, { at, ...options }).verified
+                    : confirmed(withAndWithoutAad({ at, ...options }, (each) => trust(anchors, each)))
                       ? 'trusted'
                       : 'untrusted',
-        });
+        } satisfies SignatureAnswer;
+        return signatures.push({ ...answer, aad });
     }
 
     function checkSign1(message: CoseSign1) {
@@ -218,7 +241,10 @@ interface RustExports {
 }
 
 /** Answers with the Rust libraries. Each question gets an instance and a memory of its own. */
-export function askRust(module: WebAssembly.Module, { document, payload, keys, at, maxDepth }: Question): Answer {
+export function askRust(
+    module: WebAssembly.Module,
+    { document, payload, externalAad, keys, at, maxDepth }: Question
+): Answer {
     try {
         const rust = new WebAssembly.Instance(module, {}).exports as unknown as RustExports;
         const settings = {
@@ -226,11 +252,13 @@ export function askRust(module: WebAssembly.Module, { document, payload, keys, a
             maxDepth,
             maxItems: decoderLimits(maxDepth).maxItems,
             detached: payload !== null,
+            externalAad: Boolean(externalAad),
         };
         const parts = [
             new TextEncoder().encode(JSON.stringify(settings)),
             document,
             payload ?? new Uint8Array(),
+            externalAad ?? new Uint8Array(),
             ...keys.map((each) => each.bytes),
         ];
         const length = parts.reduce((sum, part) => sum + 4 + part.length, 0);
@@ -267,7 +295,7 @@ function describeSignature(signature: SignatureAnswer | undefined): Message {
         return signature.state === 'unreadable'
             ? msg('cannot be read', 'nicht lesbar')
             : msg('not checked, the payload is detached', 'nicht geprüft, die Nutzdaten liegen extern');
-    const { keys, certificate, trust } = signature;
+    const { keys, certificate, trust, aad } = signature;
     const confirming = keys.flatMap((confirmed, i) => (confirmed ? [i + 1] : []));
     const parts = [];
     if (confirming.length)
@@ -284,6 +312,8 @@ function describeSignature(signature: SignatureAnswer | undefined): Message {
         parts.push(msg('does not match its own certificate', 'passt nicht zum eigenen Zertifikat'));
     if (trust === 'trusted') parts.push(msg('certificate trusted', 'Zertifikat vertrauenswürdig'));
     if (trust === 'untrusted') parts.push(msg('certificate not trusted', 'Zertifikat nicht vertrauenswürdig'));
+    if (aad === true) parts.push(msg('covers the external data', 'erfasst die Zusatzdaten'));
+    if (aad === false) parts.push(msg('does not cover the external data', 'erfasst die Zusatzdaten nicht'));
     return list(parts);
 }
 
@@ -352,6 +382,7 @@ function sameSignature(a: SignatureAnswer | undefined, b: SignatureAnswer | unde
     return (
         a.certificate === b.certificate &&
         a.trust === b.trust &&
+        (a.aad ?? null) === (b.aad ?? null) &&
         a.keys.length === b.keys.length &&
         a.keys.every((confirmed, i) => confirmed === b.keys[i])
     );
@@ -387,6 +418,7 @@ export function opinion(module: WebAssembly.Module, request: OpinionRequest): Op
     const question: Question = {
         document: result.bytes,
         payload: request.payload,
+        externalAad: request.externalAad,
         keys: readVerificationKey(request.keyText).keys,
         at: new Date(at),
         maxDepth: request.maxDepth,

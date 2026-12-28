@@ -5,7 +5,7 @@ import {
     jsonTextToMcbor,
     McborError,
 } from '@vanaheimr/metrological-cbor';
-import { LocalizedError, msg, readingCount, utcTime } from './i18n.ts';
+import { encodingName, LocalizedError, msg, readingCount, utcTime } from './i18n.ts';
 import { explanation } from './diagnostics-de.ts';
 import { checkJson, checkOutput, decoderLimits, inspectDocument, limit } from './limits.ts';
 import { parseBinaryInput, compareEncoding, validateFileSize, utf8 } from './conversion.ts';
@@ -13,7 +13,6 @@ import { locateBytes } from './offsets.ts';
 import { isFailed, signatureSummary, noticeSummary } from './report.ts';
 import type { CborValue } from '@vanaheimr/metrological-cbor';
 import type {
-    CertificateTime,
     Diagnostic,
     Notice,
     Signature,
@@ -27,7 +26,7 @@ import type {
 import { errorMessage, diagnosticDetails, decoderIssue, failure, issue } from './errors.ts';
 import { COSE_TAGS } from './content.ts';
 import { collectReadings } from './readings.ts';
-import { collectSignatures } from './signatures.ts';
+import { collectSignatures, type Evidence } from './signatures.ts';
 import { tamperTargets } from './tamper.ts';
 import { checkSession, type SessionDocument } from './session.ts';
 import { JSON_TOKEN, prepareJson } from './json.ts';
@@ -195,7 +194,7 @@ function decodeVerdict(
                 .join(' · '),
             [
                 'Gültiges CBOR — deterministische Kodierung',
-                `${input.bytes.length} Byte (${input.encoding === 'file' ? 'Datei' : input.encoding})`,
+                `${input.bytes.length} Byte (${encodingName(input.encoding).de})`,
                 readings.length && readingCount(readings.length).de,
                 summary.de,
             ]
@@ -208,8 +207,7 @@ function decodeVerdict(
 /** Decodes the other document of a charging session and judges it like the first. */
 function readSecond(
     text: string,
-    keyText: string | null,
-    time: CertificateTime,
+    evidence: Evidence,
     maxDepth: number,
     maxKiB: number
 ): SessionDocument | ValidationError {
@@ -224,10 +222,19 @@ function readSecond(
     const { embedded, content } = inspectDocument(value, maxDepth, COSE_TAGS);
     const locations = locateBytes(bytes, value, embedded);
     const readings = collectReadings(value, strict, content, locations);
-    const { signatures, notices, verification } = collectSignatures(value, keyText, null, time, content, locations);
+    const { signatures, notices, verification } = collectSignatures(
+        value,
+        // The external data may belong to the other document alone.
+        { ...evidence, payload: null, aadCovered: true },
+        content,
+        locations
+    );
     const verdict = decodeVerdict(input, readings, signatures, notices, verification);
     return { value, strict, content, locations, signatures, verification, verdict };
 }
+
+const covers = (document: SessionDocument | ValidationError | null) =>
+    document !== null && 'signatures' in document && document.signatures.some((entry) => entry.coversAad);
 
 // Worker boundary. Only display data crosses back to the page, never
 // parsed keys, certificate objects or library-specific error instances.
@@ -240,6 +247,7 @@ export function analyze({
     maxKiB,
     binary,
     payload,
+    externalAad = null,
     second,
     validationTime,
 }: ValidationRequest): ValidationResponse {
@@ -263,7 +271,14 @@ export function analyze({
     const { embedded, content } = inspectDocument(value, maxDepth, COSE_TAGS);
     const locations = locateBytes(bytes, value, embedded);
     const readings = collectReadings(value, strict, content, locations);
-    const { signatures, notices, verification } = collectSignatures(value, keyText, payload, time, content, locations);
+    const evidence: Evidence = { keyText, payload, externalAad, time, aadCovered: false };
+    const other = decode && second?.trim() ? readSecond(second, evidence, maxDepth, maxKiB) : null;
+    const { signatures, notices, verification } = collectSignatures(
+        value,
+        { ...evidence, aadCovered: covers(other) },
+        content,
+        locations
+    );
     const diagnostics: Diagnostic[] = [];
     for (const reading of readings) if (!reading.ok) diagnostics.push(reading.diagnostic);
     for (const entry of signatures) if (entry.diagnostic) diagnostics.push(entry.diagnostic);
@@ -287,10 +302,7 @@ export function analyze({
               ),
           };
     const session = decode
-        ? checkSession(
-              { value, strict, content, locations, signatures, verification, verdict },
-              second?.trim() ? readSecond(second, keyText, time, maxDepth, maxKiB) : null
-          )
+        ? checkSession({ value, strict, content, locations, signatures, verification, verdict }, other)
         : null;
     // A sound document can still belong to a session that is not. A failed one says so already.
     if (session?.kind === 'error' && verdict.kind !== 'error') {

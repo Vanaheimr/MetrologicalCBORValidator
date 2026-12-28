@@ -791,6 +791,100 @@ test.describe('CBOR → JSON', () => {
     });
 });
 
+test.describe('external data, private keys and hexdumps', () => {
+    const key = CoseKey.fromOkpPrivateKey(CoseCurves.Ed25519, new Uint8Array(32).fill(7), {
+        algorithm: CoseAlgorithms.Ed25519,
+    });
+    const message = bytesToHex(
+        CoseSign1.sign(hexToBytes(README.fiveMilliampere), key, {
+            externalAad: new TextEncoder().encode('meter-1'),
+        }).toBytes()
+    );
+    const aad = (page) => page.getByLabel(/External data \(AAD\)/);
+
+    test('verifies a signature with external data and hands it to the second opinion', async ({ page }) => {
+        await input(page).fill(message);
+        await verifyKey(page).fill(bytesToHex(key.publicKey().toBytes()));
+        await expect(status(page)).toHaveClass(/error/);
+        await expect(signatures(page)).toContainText('may have included data that is not part of the message');
+
+        // Text without quotes is not guessed, and the page says what it took it for.
+        await aad(page).fill('meter-1');
+        await expect(page.locator('#aadStatus')).toHaveText('5 bytes (Base64). Put text in double quotes.');
+        await expect(status(page)).toHaveClass(/error/);
+        await aad(page).fill('');
+        await aad(page).pressSequentially('meter.1');
+        await expect(status(page)).toContainText('Put text in double quotes');
+        await expect(aad(page)).toBeFocused();
+        await aad(page).fill('"meter-1"');
+        await expect(page.locator('#aadStatus')).toHaveText('7 bytes (text)');
+        await expect(status(page)).toHaveClass(/ok/);
+        await expect(status(page)).toContainText('1 with the external data');
+        await expect(signatures(page)).toContainText('The signature covers the external data');
+
+        const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#exportReport').click()]);
+        const report = JSON.parse(
+            await (await download.createReadStream()).setEncoding('utf8').reduce((a, b) => a + b)
+        );
+        assertCurrentReport(report);
+        expect(report.document.externalAadBytes).toBe(7);
+        expect(JSON.stringify(report)).not.toContain('meter-1');
+
+        const [opinion] = await Promise.all([page.waitForEvent('popup'), page.locator('#secondOpinion').click()]);
+        await expect(status(opinion)).toHaveClass(/ok/);
+        await expect(aad(opinion)).toHaveValue('"meter-1"');
+        await expect(opinion.locator('#opinionRows tr').last()).toContainText('covers the external data');
+        await aad(opinion).fill('meter.1');
+        await expect(status(opinion)).toContainText('Put text in double quotes');
+        await aad(opinion).fill('00');
+        await expect(status(opinion)).toHaveClass(/error/);
+        await expect(status(opinion)).toContainText('Both programs agree');
+
+        await page.locator('#language').selectOption('de');
+        await expect(page.locator('#aadStatus')).toHaveText('7 Byte (Text)');
+        await expect(status(page)).toContainText('1 mit den Zusatzdaten');
+
+        // An example brings everything it needs.
+        await page.getByRole('button', { name: 'Signierte Transaktion' }).click();
+        await expect(status(page)).toHaveClass(/ok/);
+        await expect(page.locator('#externalAad')).toHaveValue('');
+    });
+
+    test('warns about a private key and shows where it is', async ({ page }) => {
+        await input(page).fill('81' + bytesToHex(key.toBytes()));
+        await expect(status(page)).toHaveClass(/warn/);
+        await expect(status(page)).toContainText('contains a private key');
+        await expect(page.locator('#notices')).toContainText('Do not pass the document on');
+        await page.locator('#notices .byte-jump').click();
+        await expect(page.locator('#hexOut [aria-current], #hexOut :focus').first()).toBeVisible();
+        await page.locator('#language').selectOption('de');
+        await expect(page.locator('#notices')).toContainText('Geben Sie das Dokument nicht weiter');
+    });
+
+    test('reads a pasted hexdump and names a broken one', async ({ page }) => {
+        const dump = '00000000: d9ac dc83 c482 2018 3204 22              ...... .2."';
+        await input(page).fill(dump);
+        await expect(status(page)).toContainText('11 bytes (hexdump)');
+        await expect(readingTexts(page)).toHaveText('5.0 mA');
+        await input(page).fill(dump.replace('dc83', 'dc84').replace('3204', '3304'));
+        await expect(status(page)).toContainText('looks like a hexdump');
+    });
+
+    test('has accessible fields that fit a phone', async ({ page }) => {
+        await page.setViewportSize({ width: 375, height: 812 });
+        await input(page).fill(message);
+        await verifyKey(page).fill(bytesToHex(key.publicKey().toBytes()));
+        await aad(page).fill('"meter-1"');
+        await expect(status(page)).toHaveClass(/ok/);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+        const { violations } = await new AxeBuilder({ page })
+            .include('#sigPanel')
+            .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+            .analyze();
+        expect(violations.map((violation) => violation.id)).toEqual([]);
+    });
+});
+
 test.describe('charging session', () => {
     const panel = (page) => page.locator('#sessionPanel');
     const summary = (page) => page.locator('.session-summary');

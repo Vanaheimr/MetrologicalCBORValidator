@@ -26,6 +26,15 @@ export const utcTime = (date: Date) =>
         .toISOString()
         .replace('T', ' ')
         .replace(/(\.0+)?Z$/, ' UTC');
+const ENCODINGS: Record<string, string> = {
+    file: 'Datei',
+    text: 'Text',
+    hexdump: 'Hexdump',
+    'byte array': 'Byte-Array',
+    'data URL': 'Data-URL',
+};
+/** How an input was read, such as `hex`. */
+export const encodingName = (encoding: string) => msg(encoding, ENCODINGS[encoding] ?? encoding);
 export const byteCount = (n: number) => msg(`${n} bytes`, `${n} Byte`);
 export const readingCount = (n: number) =>
     msg(`${n} reading${n === 1 ? '' : 's'}`, `${n} Messwert${n === 1 ? '' : 'e'}`);

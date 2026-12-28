@@ -247,7 +247,11 @@ test('each COSE_Sign signer is checked against the certificate chain it carries'
     // A changed payload fails for both, whatever the chain says.
     const payload = bytesToHex(single.payload);
     const changed = check(`${anchor}\n${operatorKey}`, text.replace(payload, payload.replace('31495341', '32495341')));
-    assert.deepEqual(kinds(changed), [['error', 'ok', 'error'], ['error']]);
+    // The hint is that data outside the message may be missing.
+    assert.deepEqual(kinds(changed), [
+        ['error', 'idle', 'ok', 'error'],
+        ['error', 'idle'],
+    ]);
     assert.equal(changed.signatures[0].trust, 'failed');
     assert.equal(changed.verdict.kind, 'error');
 });
@@ -389,7 +393,7 @@ test('the key of one signer does not refute a countersignature', () => {
             new CoseSignature(counter.protectedHeaderBytes, CoseHeaders.create(), broken).toCbor()
         ).toBytes()
     );
-    assert.deepEqual(lineKinds(check(text, operatorKey, meter)), [['ok'], ['error']]);
+    assert.deepEqual(lineKinds(check(text, operatorKey, meter)), [['ok'], ['error', 'idle']]);
     assert.equal(check(text, operatorKey, meter).verdict.kind, 'error');
 
     // Two signers of the same algorithm: a key that proved one is not held against the other.
@@ -415,14 +419,17 @@ test('the key of one signer does not refute a countersignature', () => {
         new CoseSignature(spoiled.protectedHeaderBytes, spoiled.unprotectedHeader, wrong),
     ]);
     const answered = check(bytesToHex(half.toBytes()), bytesToHex(twin.publicKey().toBytes()));
-    assert.deepEqual(lineKinds(answered), [['ok'], ['error']]);
+    assert.deepEqual(lineKinds(answered), [['ok'], ['error', 'idle']]);
 
     // One that proves neither may be the right key for a changed message.
     const stranger = CoseKey.fromPrivateScalar(meterKey().curve, new Uint8Array(32).fill(5), {
         algorithm: CoseAlgorithms.ESP256,
     });
     const refuted = check(bytesToHex(twins.toBytes()), bytesToHex(stranger.publicKey().toBytes()));
-    assert.deepEqual(lineKinds(refuted), [['error'], ['error']]);
+    assert.deepEqual(lineKinds(refuted), [
+        ['error', 'idle'],
+        ['error', 'idle'],
+    ]);
 });
 
 test('a countersignature is checked against the certificate it carries, without trusting it', () => {

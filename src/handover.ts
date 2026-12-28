@@ -3,6 +3,7 @@ export interface Handover {
     document: Uint8Array;
     payload: Uint8Array | null;
     keyText: string;
+    externalAad: string;
     validationTime: string;
 }
 

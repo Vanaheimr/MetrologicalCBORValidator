@@ -98,6 +98,10 @@
         "deterministicBytes": { "type": "integer", "minimum": 1 },
         "firstDifference": { "description": "First differing byte, or null if both encodings are identical." },
         "detachedPayloadBytes": { "anyOf": [{ "$ref": "#/$defs/count" }, { "type": "null" }] },
+        "externalAadBytes": {
+          "description": "Size of the external data (external_aad) supplied for the signatures, or null. Each signature states whether it covers the data. Current exports always include this field. Older version 1 reports may omit it.",
+          "anyOf": [{ "$ref": "#/$defs/count" }, { "type": "null" }]
+        },
         "keyError": { "type": ["string", "null"] },
         "certificateTime": {
           "description": "The instant at which certificate chains had to be valid, or null if none was validated. Current exports always include it. Older version 1 reports may omit it.",

@@ -12,6 +12,7 @@ import { msg, LocalizedError, type Message } from './i18n.ts';
 import { initLanguage, setText } from './language.ts';
 import { $, h, setStatus } from './dom.ts';
 import { HANDOVER, type Handover } from './handover.ts';
+import { readAadField } from './aad-field.ts';
 
 const dropHint = msg(
     'Drop a binary CBOR file here or use Open .cbor.',
@@ -22,6 +23,8 @@ interface PageState {
     mode: Mode;
     binary: Uint8Array | null;
     payload: Uint8Array | null;
+    // The size of the external data of the current run, for its report.
+    externalAadBytes: number | null;
     inputs: Record<Mode, string>;
     // The change of the manipulation demo. The input then holds the changed document.
     tamper: Tamper | null;
@@ -35,6 +38,7 @@ const state: PageState = {
     mode: 'decode',
     binary: null,
     payload: null,
+    externalAadBytes: null,
     inputs: { decode: '', encode: '' },
     tamper: null,
     shown: null,
@@ -55,7 +59,7 @@ function renderExampleButtons() {
             state.inputs[state.mode] = example.value;
             if (example.key !== undefined) {
                 $('verifyKey').value = example.key;
-                $('validationTime').value = '';
+                $('validationTime').value = $('externalAad').value = '';
             }
             run();
         });
@@ -78,7 +82,7 @@ function applyMode() {
     setText(
         $('inputLabel'),
         decode
-            ? msg('CBOR input — hexadecimal or Base64', 'CBOR-Eingabe — hexadezimal oder Base64')
+            ? msg('CBOR input — hexadecimal, Base64 or hexdump', 'CBOR-Eingabe — hexadezimal, Base64 oder Hexdump')
             : msg('JSON input', 'JSON-Eingabe')
     );
 
@@ -130,7 +134,7 @@ function failRun(message: Message, code = 'ERR_VALIDATION') {
 
 // Keep these fields visible and focused while they are being edited.
 const isVerificationField = (target: EventTarget | null) =>
-    target === $('verifyKey') || target === $('validationTime') || target === $('secondInput');
+    (['verifyKey', 'externalAad', 'validationTime', 'secondInput'] as const).some((id) => target === $(id));
 
 function run() {
     // Other keys, limits or times judge the original differently too.
@@ -186,6 +190,14 @@ function start() {
         );
         return;
     }
+
+    const aad = readAadField();
+    if (state.mode === 'decode' && 'error' in aad) {
+        showVerificationFields();
+        return setStatus('error', aad.error);
+    }
+    const externalAad = state.mode === 'decode' && 'bytes' in aad ? aad.bytes : null;
+    state.externalAadBytes = externalAad?.length ?? null;
 
     const keyText = state.mode === 'decode' ? boundedKeyText($('verifyKey').value) : '';
     setStatus('idle', msg('Processing …', 'Prüfung läuft …'));
@@ -246,6 +258,7 @@ function start() {
             text: binary ? '' : text,
             binary,
             payload,
+            externalAad,
             second: state.mode === 'decode' ? $('secondInput').value : null,
             validationTime,
             keyText,
@@ -338,6 +351,7 @@ function prepareReport(result: ValidationResponse) {
             codec: __MCBOR_VERSION__,
             cose: __COSE_VERSION__,
             detachedBytes: state.payload?.length ?? null,
+            externalAadBytes: state.externalAadBytes,
         },
         result
     );
@@ -352,6 +366,7 @@ function offerSecondOpinion({ bytes }: ValidationResponse) {
         document: bytes,
         payload: decode ? state.payload : null,
         keyText: decode ? $('verifyKey').value : '',
+        externalAad: decode ? $('externalAad').value : '',
         validationTime: decode ? $('validationTime').value : '',
     };
     $('secondOpinion').hidden = false;
@@ -539,7 +554,15 @@ export function init(url: string) {
         }
     });
 
-    for (const id of ['input', 'verifyKey', 'validationTime', 'secondInput', 'maxKiB', 'maxDepth'] as const)
+    for (const id of [
+        'input',
+        'verifyKey',
+        'externalAad',
+        'validationTime',
+        'secondInput',
+        'maxKiB',
+        'maxDepth',
+    ] as const)
         $(id).addEventListener('input', scheduleRun);
     $('cancelRun').addEventListener('click', () => {
         stopRun();

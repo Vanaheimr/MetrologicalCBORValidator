@@ -5,4 +5,6 @@ import { reportErrors, validateReport } from '../scripts/report-schema.mjs';
 export function assertCurrentReport(report) {
     assert.ok(validateReport(report), reportErrors());
     assert.ok(Array.isArray(report.diagnostics), 'Current exports must include diagnostics');
+    if (report.document)
+        assert.ok('externalAadBytes' in report.document, 'Current exports must include externalAadBytes');
 }

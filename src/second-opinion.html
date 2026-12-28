@@ -57,8 +57,8 @@
             <p><a href="index.html" data-de="← Zum Validator">← Back to the validator</a></p>
             <section class="input-panel">
                 <div class="input-head">
-                    <label for="input" data-de="CBOR-Eingabe — hexadezimal oder Base64"
-                        >CBOR input — hexadecimal or Base64</label
+                    <label for="input" data-de="CBOR-Eingabe — hexadezimal, Base64 oder Hexdump"
+                        >CBOR input — hexadecimal, Base64 or hexdump</label
                     >
                     <button id="cancelRun" type="button" class="ghost" hidden data-de="Abbrechen">Cancel</button>
                     <button id="clearInput" type="button" class="ghost" data-de="Leeren">Clear</button>
@@ -89,6 +89,26 @@
                         autocomplete="off"
                         autocapitalize="off"
                     ></textarea>
+                    <label for="externalAad" class="time-label">
+                        <span data-de="Externe Zusatzdaten (AAD)">External data (AAD)</span>
+                        <span
+                            class="unit-note"
+                            data-de="— nur nötig, wenn beim Signieren Daten einbezogen wurden, die nicht in der Nachricht stehen. Hexadezimal, Base64 oder Text in doppelten Anführungszeichen."
+                            >— only needed if the signer included data that is not part of the message. Hexadecimal,
+                            Base64, or text in double quotes.</span
+                        >
+                    </label>
+                    <div class="time-field">
+                        <input
+                            type="text"
+                            id="externalAad"
+                            aria-describedby="aadStatus"
+                            spellcheck="false"
+                            autocomplete="off"
+                            autocapitalize="off"
+                        />
+                    </div>
+                    <div id="aadStatus" class="key-status"></div>
                     <label for="validationTime" class="time-label">
                         <span data-de="Prüfzeitpunkt (UTC)">Validation time (UTC)</span>
                         <span class="unit-note" data-de="— für Zertifikatsketten. Ohne Angabe gilt die aktuelle Zeit."

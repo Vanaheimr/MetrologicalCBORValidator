@@ -18,6 +18,8 @@ export interface ValidationRequest {
     keyText: string | null;
     binary: Uint8Array | null;
     payload: Uint8Array | null;
+    // Data the signers included without sending it along (external_aad).
+    externalAad?: Uint8Array | null;
     // The other document of a charging session, as hexadecimal or Base64.
     second?: string | null;
     // Milliseconds since 1970 at which certificate chains have to be valid. Now, if absent.
@@ -57,6 +59,8 @@ export interface Signature {
     detached?: boolean;
     // Identifies the public key the signature is valid for.
     confirmedBy?: string;
+    // Whether the confirmed signature covers the supplied external data. Absent without such data.
+    coversAad?: boolean;
     diagnostic?: Diagnostic;
 }
 
@@ -67,11 +71,13 @@ export interface CertificateTime {
     chosen: boolean;
 }
 
-/** A COSE structure this page recognizes but does not verify. */
+/** Something the verdict has to mention: a COSE structure without a check, or a private key. */
 export interface Notice {
     name: Message;
     path: string;
     text: Message;
+    // For the verdict, unless the structure was just not checked.
+    summary?: Message;
     diagnostic: Diagnostic;
 }
 

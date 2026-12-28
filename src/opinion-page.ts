@@ -1,4 +1,5 @@
 import { bytesToHex } from '@vanaheimr/metrological-cbor';
+import { readAadField } from './aad-field.ts';
 import { boundedKeyText, parseUtcTime } from './conversion.ts';
 import { $, h, setStatus } from './dom.ts';
 import { errorMessage } from './errors.ts';
@@ -53,6 +54,9 @@ function run() {
             )
         );
 
+    const aad = readAadField();
+    if ('error' in aad) return failRun(aad.error);
+
     setStatus('idle', msg('Asking both programs …', 'Beide Programme werden befragt …'));
     $('cancelRun').hidden = false;
     try {
@@ -88,6 +92,7 @@ function run() {
             text: handover ? '' : text,
             binary: handover?.document ?? null,
             payload: handover?.payload ?? null,
+            externalAad: aad.bytes,
             keyText: boundedKeyText($('verifyKey').value),
             validationTime,
         } satisfies OpinionRequest);
@@ -140,6 +145,7 @@ function take(received: Handover) {
     handover = received;
     $('input').value = bytesToHex(received.document);
     $('verifyKey').value = received.keyText;
+    $('externalAad').value = received.externalAad;
     $('validationTime').value = received.validationTime;
     const size = received.document.length;
     const payload = received.payload;
@@ -171,7 +177,8 @@ export function initOpinionPage(url: string) {
     scriptUrl = url;
     initLanguage();
     setStatus('idle', msg('Waiting for input …', 'Warten auf Eingabe …'));
-    for (const id of ['input', 'verifyKey', 'validationTime'] as const) $(id).addEventListener('input', scheduleRun);
+    for (const id of ['input', 'verifyKey', 'externalAad', 'validationTime'] as const)
+        $(id).addEventListener('input', scheduleRun);
     // Browsers report no input while a date is incomplete.
     $('validationTime').addEventListener('blur', () => {
         if ($('validationTime').validity.badInput) run();

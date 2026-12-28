@@ -4,6 +4,8 @@
 //! order. Change both together. All decoding, formatting and cryptography is left
 //! to the libraries. This file only finds the readings and signatures.
 
+use std::cell::Cell;
+
 use metrological_cbor::cbor::{decode_with_options, to_hex_lower, CborValue, DecodeLimits};
 use metrological_cbor::registry::UnitRegistry;
 use metrological_cbor::text::render_tag;
@@ -75,6 +77,7 @@ struct Run<'a> {
     keys: Vec<Option<CoseKey>>,
     anchors: Vec<X509Certificate>,
     payload: Option<&'a [u8]>,
+    external_aad: Option<&'a [u8]>,
     at: UtcTimestamp,
     readings: Vec<Value>,
     signatures: Vec<Value>,
@@ -117,6 +120,7 @@ impl Run<'_> {
     fn options(&self, detached: bool) -> VerifyOptions<'_> {
         VerifyOptions {
             detached_payload: if detached { self.payload } else { None },
+            external_aad: self.external_aad,
             ..Default::default()
         }
     }
@@ -135,10 +139,30 @@ impl Run<'_> {
             return;
         }
         let options = self.options(detached);
+        // Whether anything confirmed the signature together with the external data.
+        let aad = Cell::new(None);
+        // A message does not say whether its signer included such data. Try both.
+        let with_and_without = |attempt: &dyn Fn(&VerifyOptions<'_>) -> bool| {
+            if attempt(&options) {
+                if options.external_aad.is_some() {
+                    aad.set(Some(true));
+                }
+                return true;
+            }
+            let plain = VerifyOptions {
+                external_aad: None,
+                ..options.clone()
+            };
+            if options.external_aad.is_none() || !attempt(&plain) {
+                return false;
+            }
+            aad.set(aad.get().or(Some(false)));
+            true
+        };
         let certificate = signer.chain.as_ref().ok().and_then(Option::as_ref);
         let check = |key: &CoseKey| {
             let Some(certificate) = certificate else {
-                return verify(key, &options).is_verified();
+                return with_and_without(&|options| verify(key, options).is_verified());
             };
             // The chain was read, which is what a `crit` that names it demands.
             let matches = match &signer.thumbprint {
@@ -146,11 +170,14 @@ impl Run<'_> {
                 Some(Ok(Some(hash))) => hash.matches(certificate).is_verified(),
                 Some(Err(_)) => false,
             };
-            let understood = VerifyOptions {
-                also_understood: vec![label(X5CHAIN), label(X5T)],
-                ..options.clone()
-            };
-            matches && verify(key, &understood).is_verified()
+            matches
+                && with_and_without(&|options| {
+                    let understood = VerifyOptions {
+                        also_understood: vec![label(X5CHAIN), label(X5T)],
+                        ..options.clone()
+                    };
+                    verify(key, &understood).is_verified()
+                })
         };
         let keys: Vec<bool> = self
             .keys
@@ -169,7 +196,7 @@ impl Run<'_> {
                     at: Some(self.at),
                     ..Default::default()
                 };
-                if trust(&self.anchors, &options, &chain) {
+                if with_and_without(&|options| trust(&self.anchors, options, &chain)) {
                     "trusted"
                 } else {
                     "untrusted"
@@ -180,6 +207,7 @@ impl Run<'_> {
         let row = json!({
             "kind": kind, "kid": signer.kid, "state": "checked",
             "keys": keys, "certificate": own, "trust": trust,
+            "aad": aad.get(),
         });
         self.signatures.push(row);
     }
@@ -332,13 +360,14 @@ fn starts_with_signed_message(bytes: &[u8]) -> bool {
     }
 }
 
-/// `parts` are the settings as JSON, the document, the detached payload and the keys.
+/// `parts` are the settings as JSON, the document, the detached payload, the external
+/// data and the keys.
 fn answer(parts: &[&[u8]]) -> Result<Value, Failure> {
     let broken = |message: String| Failure {
         limit: false,
         message,
     };
-    let [settings, document, payload, keys @ ..] = parts else {
+    let [settings, document, payload, external_aad, keys @ ..] = parts else {
         return Err(broken("incomplete request".into()));
     };
     let settings: Value = serde_json::from_slice(settings).map_err(|e| broken(e.to_string()))?;
@@ -368,6 +397,10 @@ fn answer(parts: &[&[u8]]) -> Result<Value, Failure> {
             .as_bool()
             .unwrap_or(false)
             .then_some(payload),
+        external_aad: settings["externalAad"]
+            .as_bool()
+            .unwrap_or(false)
+            .then_some(external_aad),
         keys: Vec::new(),
         at,
         readings: Vec::new(),

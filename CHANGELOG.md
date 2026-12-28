@@ -41,6 +41,17 @@ release are listed by date.
   document with the Rust libraries as WebAssembly too and shows whether both
   programs agree. The validator hands over the document in memory.
 
+- Signatures that cover external data (`external_aad`) can be verified. Enter
+  the data in **Signatures**. A failed signature mentions the possibility, and
+  data that no signature covers gets the warning
+  `WARN_COSE_EXTERNAL_AAD_NOT_COVERED`. Reports record its size as
+  `document.externalAadBytes`. The second opinion checks the same.
+- A document with a private or secret COSE_Key gets the warning
+  `WARN_PRIVATE_KEY`. Before, it was green. A private key in PEM is refused by
+  name.
+- Hexdumps of the usual tools, byte arrays of source code and `data:` URLs can
+  be pasted.
+
 ### Changed
 
 - The deployable files are five instead of three. `second-opinion.html` and
@@ -55,6 +66,7 @@ release are listed by date.
 ### Fixed
 
 - The byte range of a selected row in Structure is readable in dark mode.
+- A list such as `0x9, 0xA` is two bytes. Before, it was read as `9A`.
 - One COSE_Sign message can hold 256 signatures, as documented. Before, the
   limit was 64, and a message above it was reported as an invalid signature.
   Exceeding the limit is now reported as a limit.

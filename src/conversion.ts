@@ -1,6 +1,7 @@
 import { LocalizedError, msg } from './i18n.ts';
 import type { CborValue } from '@vanaheimr/metrological-cbor';
 import { hexToBytes, encode } from '@vanaheimr/metrological-cbor';
+import { readHexdump } from './hexdump.ts';
 
 export function base64ToBytes(text: string) {
     const normalized = text.replaceAll('-', '+').replaceAll('_', '/');
@@ -23,8 +24,59 @@ export function formatScaled(mantissa: bigint, exponent: number) {
     return (negative ? '-' : '') + digits.slice(0, point) + '.' + digits.slice(point);
 }
 
+const NEITHER = msg(
+    'The input is neither hexadecimal nor Base64.',
+    'Die Eingabe ist weder hexadezimal noch Base64-kodiert.'
+);
+
+/** The digits of a list such as `0xD9, 0xAC`, or null. */
+function byteList(text: string) {
+    const items = text.split(/[\s,;]+/).filter(Boolean);
+    if (!items.length || !items.every((item) => /^0x[0-9a-f]{1,2}$/i.test(item))) return null;
+    return items.map((item) => item.slice(2).padStart(2, '0')).join('');
+}
+
+/** The digits of a byte array in source code, such as `uint8_t x[] = { 0xD9, 0xAC };`, or null. */
+function byteArray(text: string) {
+    const arrays = [...text.matchAll(/[{[]([^{}[\]]*)[}\]]/g)]
+        .map(([, inner]) => byteList(inner))
+        .filter((each) => each);
+    if (arrays.length > 1)
+        throw new LocalizedError(
+            msg(
+                `The input contains ${arrays.length} byte arrays. Paste one of them.`,
+                `Die Eingabe enthält ${arrays.length} Byte-Arrays. Fügen Sie nur eines davon ein.`
+            )
+        );
+    return arrays[0] ?? null;
+}
+
 export function parseBinaryInput(text: string) {
     let candidate = text.trim();
+
+    if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(candidate))
+        throw new LocalizedError(
+            msg(
+                'This is a private key. It must stay with its owner, and nothing here needs it. Use the public key or the certificate.',
+                'Dies ist ein privater Schlüssel. Er gehört nur in die Hand seines Inhabers und wird hier nicht gebraucht. Verwenden Sie den öffentlichen Schlüssel oder das Zertifikat.'
+            )
+        );
+
+    const dataUrl = /^data:[^,]*;base64,/i.exec(candidate);
+    if (dataUrl) {
+        try {
+            return { bytes: base64ToBytes(candidate.slice(dataUrl[0].length)), encoding: 'data URL' };
+        } catch {
+            throw new LocalizedError(NEITHER);
+        }
+    }
+
+    const array = byteArray(candidate);
+    if (array) return { bytes: hexToBytes(array), encoding: 'byte array' };
+    const list = byteList(candidate);
+    if (list) return { bytes: hexToBytes(list), encoding: 'hex' };
+    const dump = readHexdump(candidate);
+    if (dump) return { bytes: hexToBytes(dump), encoding: 'hexdump' };
 
     // Accept the diagnostic spelling h'…' around plain hex.
     const wrapped = candidate.match(/^h'([\s\S]*)'$/i);
@@ -53,9 +105,36 @@ export function parseBinaryInput(text: string) {
         }
     }
 
-    throw new LocalizedError(
-        msg('The input is neither hexadecimal nor Base64.', 'Die Eingabe ist weder hexadezimal noch Base64-kodiert.')
-    );
+    throw new LocalizedError(NEITHER);
+}
+
+const MAX_AAD_BYTES = 64 * 1024;
+
+/**
+ * Reads external data for signatures: text in double quotes, or bytes in any form
+ * the CBOR input takes. Returns null if there is none.
+ */
+export function parseExternalAad(text: string) {
+    const candidate = text.trim();
+    if (!candidate) return null;
+    const quoted = /^"([\s\S]*)"$/.exec(candidate);
+    const tooLarge = () => new LocalizedError(msg('It exceeds 64 KiB.', 'Sie sind größer als 64 KiB.'));
+    // A dump takes less than eight characters per byte.
+    if (candidate.length > 8 * MAX_AAD_BYTES) throw tooLarge();
+    let input;
+    try {
+        input = quoted ? { bytes: utf8(quoted[1]), encoding: 'text' } : parseBinaryInput(candidate);
+    } catch (error) {
+        if (!(error instanceof LocalizedError) || error.message !== NEITHER.en) throw error;
+        throw new LocalizedError(
+            msg(
+                'It is neither hexadecimal nor Base64. Put text in double quotes.',
+                'Sie sind weder hexadezimal noch Base64-kodiert. Setzen Sie Text in doppelte Anführungszeichen.'
+            )
+        );
+    }
+    if (input.bytes.length > MAX_AAD_BYTES) throw tooLarge();
+    return input;
 }
 
 export function compareEncoding(original: Uint8Array, value: CborValue) {

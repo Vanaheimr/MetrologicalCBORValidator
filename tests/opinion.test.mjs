@@ -163,6 +163,36 @@ test('a detached payload is needed by both, and a private key serves with its pu
     }
 });
 
+test('external data counts for both, with and without it', () => {
+    const externalAad = new Uint8Array([1, 2, 3]);
+    const payload = hexToBytes('D9ACDC83C4822018320422');
+    const keyText = hexKey(secondSigner.publicKey());
+    const signed = (options) => CoseSign1.sign(payload, secondSigner, options).toBytes();
+    agreed(
+        ask(signed({ externalAad }), { keyText, externalAad }),
+        'ok',
+        'confirmed by key 1, covers the external data'
+    );
+    agreed(ask(signed({ externalAad }), { keyText }), 'error', 'not confirmed by any key');
+    agreed(ask(signed({}), { keyText, externalAad }), 'warn', 'confirmed by key 1, does not cover the external data');
+    agreed(ask(signed({ externalAad }), { keyText, externalAad: payload }), 'error', 'not confirmed by any key');
+    // An empty string is what a signer without external data uses.
+    agreed(
+        ask(signed({}), { keyText, externalAad: new Uint8Array() }),
+        'ok',
+        'confirmed by key 1, covers the external data'
+    );
+
+    const anchor = certificatePem(certified);
+    agreed(
+        ask(certified.toBytes(), { keyText: anchor, externalAad }),
+        'warn',
+        'confirmed by key 1, matches its own certificate, certificate trusted, does not cover the external data'
+    );
+    const both = CoseSign.sign(payload, secondSigner, { externalAad }).toBytes();
+    agreed(ask(both, { keyText, externalAad }), 'ok', 'confirmed by key 1, covers the external data');
+});
+
 test('readings and signatures in embedded documents are found in the same order', () => {
     const reading = hexToBytes('D9ACDC83C4822018320422');
     const record = hexToBytes(examples.find(({ label }) => label.en === 'COSE-signed record').value);
@@ -270,6 +300,7 @@ test('every kind of difference is a row of its own', () => {
         { kind: 'COSE_Sign' },
         { certificate: 'refuted' },
         { trust: 'untrusted' },
+        { aad: false },
         { state: 'unreadable' },
     ])
         assert.equal(different({ signatures: [signature] }, { signatures: [{ ...signature, ...change }] }).length, 1);

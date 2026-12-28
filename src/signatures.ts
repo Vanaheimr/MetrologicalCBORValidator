@@ -24,7 +24,8 @@ import type {
 import type { CertificateTime, Check, Signature, Notice, Embedded, Locations } from './model.ts';
 import { errorMessage, issue } from './errors.ts';
 import { COSE_TAGS, walkContent, formatPath } from './content.ts';
-import { CERTIFICATE_UNPROTECTED, isUnchecked } from './report.ts';
+import { isPrivateKey } from './private-keys.ts';
+import { AAD_NOT_COVERED, CERTIFICATE_UNPROTECTED, isUnchecked } from './report.ts';
 
 type SuppliedKey = ReturnType<typeof readOneKey>;
 
@@ -38,8 +39,37 @@ interface SuppliedKeys extends VerificationKeys {
     time: CertificateTime;
 }
 
-function verificationOptions(message: CoseSign1 | CoseSign, payload: Uint8Array | null): VerifyOptions {
-    return message.isDetached ? { detachedPayload: payload } : {};
+/** Everything a document is judged by. */
+export interface Evidence {
+    keyText: string | null;
+    payload: Uint8Array | null;
+    externalAad: Uint8Array | null;
+    time: CertificateTime;
+    // Whether a signature elsewhere covers the external data already.
+    aadCovered: boolean;
+}
+
+function verificationOptions(message: CoseSign1 | CoseSign, { payload, externalAad }: Evidence): VerifyOptions {
+    return { ...(message.isDetached && { detachedPayload: payload }), ...(externalAad && { externalAad }) };
+}
+
+/** Says for a confirmed signature whether it covers the external data, if there is any. */
+export type AadVerification = Verification & { coversAad?: boolean };
+
+/**
+ * Verifies with the external data and, where that fails, without it. A message does
+ * not say whether its signer included such data, and the signatures of one document
+ * may differ in that.
+ */
+export function withAndWithoutAad<Options extends VerifyOptions>(
+    options: Options,
+    verify: (options: Options) => Verification
+): AadVerification {
+    const result = verify(options);
+    if (!options.externalAad) return result;
+    if (result.verified) return { ...result, coversAad: true };
+    const plain = verify({ ...options, externalAad: null });
+    return plain.verified ? { ...plain, coversAad: false } : result;
 }
 
 const MAX_SIGNATURES = 256;
@@ -149,6 +179,22 @@ function signatureTitle(name: Message, algorithm: string | undefined, kid: Uint8
         `${name.de} · ${algorithm ?? 'unbekannter Algorithmus'}${suffix}`
     );
 }
+const AAD_HINT = pending(
+    msg(
+        'The signer may have included data that is not part of the message (external_aad). The message does not say so. If you know such data, enter it above.',
+        'Beim Signieren können Daten einbezogen worden sein, die nicht in der Nachricht stehen (external_aad). Die Nachricht selbst verrät das nicht. Falls Sie solche Daten kennen, geben Sie sie oben ein.'
+    )
+);
+const AAD_TRIED = pending(
+    msg('Checked with and without the external data you supplied.', 'Mit und ohne die angegebenen Zusatzdaten geprüft.')
+);
+const AAD_COVERED = passed(
+    msg('The signature covers the external data you supplied.', 'Die Signatur erfasst die angegebenen Zusatzdaten.')
+);
+const AAD_IGNORED = msg(
+    'The signature is valid but does not cover the external data you supplied.',
+    'Die Signatur ist gültig, erfasst aber die angegebenen Zusatzdaten nicht.'
+);
 const NO_KEY = msg(
     "Not checked: no key. Paste the signer's public key — a COSE_Key, or an X.509 certificate — above.",
     'Nicht geprüft. Geben Sie oben den öffentlichen Schlüssel der unterzeichnenden Person als COSE_Key oder X.509-Zertifikat ein.'
@@ -224,9 +270,9 @@ interface Signer {
     noPayload: Message;
     // `understood` are the header parameters processed here on behalf of a
     // `crit` of this signer.
-    verify(key: CoseKey, understood?: readonly CborValue[]): Verification;
+    verify(key: CoseKey, understood?: readonly CborValue[]): AadVerification;
     // Null where the library cannot bind the chain to the signature.
-    verifyChain: ((anchors: X509Certificate[], options: CertificateChainVerifyOptions) => Verification) | null;
+    verifyChain: ((anchors: X509Certificate[], options: CertificateChainVerifyOptions) => AadVerification) | null;
 }
 
 const SIGNATURE_TEXTS = {
@@ -247,8 +293,10 @@ function sign1Signer(message: CoseSign1, options: VerifyOptions): Signer {
             'Die Nachricht ist über das angegebene Zertifikat vertrauenswürdig.'
         ),
         untrusted: msg('Message not trusted.', 'Die Nachricht ist nicht vertrauenswürdig.'),
-        verify: (key, understood = []) => message.verify(key, { ...options, alsoUnderstood: understood }),
-        verifyChain: (anchors, chainOptions) => message.verifyWithCertificateChain(anchors, chainOptions),
+        verify: (key, understood = []) =>
+            withAndWithoutAad({ ...options, alsoUnderstood: understood }, (each) => message.verify(key, each)),
+        verifyChain: (anchors, chainOptions) =>
+            withAndWithoutAad(chainOptions, (each) => message.verifyWithCertificateChain(anchors, each)),
     };
 }
 
@@ -263,7 +311,7 @@ export function verifyBesideChain(
     signer: Pick<Signer, 'source' | 'verify'>,
     chain: CoseCertificateChain,
     key: CoseKey
-): Verification {
+): AadVerification {
     const { source } = signer;
     if (source.protectedHeader.critical?.some((each) => sameLabel(each, label(HeaderLabel.x5T)))) {
         try {
@@ -282,13 +330,13 @@ export function verifyBesideChain(
  */
 class Signers {
     readonly list: Signer[];
-    #results = new Map<Signer, Map<CoseKey, Verification>>();
+    #results = new Map<Signer, Map<CoseKey, AadVerification>>();
 
     constructor(list: Signer[]) {
         this.list = list;
     }
 
-    verify(signer: Signer, key: CoseKey): Verification {
+    verify(signer: Signer, key: CoseKey): AadVerification {
         let results = this.#results.get(signer);
         if (!results) this.#results.set(signer, (results = new Map()));
         let result = results.get(key);
@@ -356,11 +404,18 @@ function checkSigner(
     }
 
     const { verifyChain } = signer;
-    const confirm = (key: CoseKey) => (entry.confirmedBy = bytesToHex(key.thumbprintInput()));
+    const confirm = (key: CoseKey, { coversAad }: AadVerification) => {
+        entry.confirmedBy = bytesToHex(key.thumbprintInput());
+        if (coversAad !== undefined) entry.coversAad = coversAad;
+    };
     const verify = (key: CoseKey) => {
         const result = signers.verify(signer, key);
-        if (result.verified) confirm(key);
+        if (result.verified) confirm(key, result);
         return result;
+    };
+    const refute = (line: Check) => {
+        const hint = options.externalAad ? AAD_TRIED : AAD_HINT;
+        entry.lines.push(line, ...(entry.lines.includes(hint) ? [] : [hint]));
     };
     const anchors = verifyChain ? supplied.keys.map((key) => key.anchor).filter((anchor) => anchor !== null) : [];
     if (!chain || !anchors.length) {
@@ -370,6 +425,7 @@ function checkSigner(
         // The certificate already says whose signature this is. With several
         // signers, a key that does not match it is most likely another one's.
         if (line?.kind === 'error' && chain && signers.list.length > 1) entry.lines.push(pending(OTHER_SIGNER));
+        else if (line?.kind === 'error') refute(line);
         else if (line) entry.lines.push(line);
         // The person vouches for this key, so no chain is needed for it.
         if (line?.kind === 'ok' && !verifyChain) return entry;
@@ -387,23 +443,26 @@ function checkSigner(
     const validation = anchors.length ? chain.validate(anchors, { at }) : null;
     const binding = verifyChain && validation?.verified ? verifyChain(anchors, { at, ...options }) : null;
     const signature = binding?.verified ? binding : verify(chain.publicKey());
-    if (binding?.verified) confirm(chain.publicKey());
+    if (binding?.verified) confirm(chain.publicKey(), binding);
     const certificate = chain.endEntity;
-    entry.lines.push(
-        signature.verified
-            ? passed(
-                  msg(
-                      `Signature valid for the embedded certificate (x5chain) · ${certificate.subject} · ${formatDate(certificate.notBefore)} to ${formatDate(certificate.notAfter)}`,
-                      `Signatur für das eingebettete Zertifikat gültig (x5chain) · ${certificate.subject} · ${formatDate(certificate.notBefore)} bis ${formatDate(certificate.notAfter)}`
-                  )
-              )
-            : failed(
-                  msg(
-                      `Signature invalid for the embedded certificate. ${signature.reason}`,
-                      `Die Signatur ist für das eingebettete Zertifikat ungültig. ${signature.reason}`
-                  )
-              )
-    );
+    if (signature.verified)
+        entry.lines.push(
+            passed(
+                msg(
+                    `Signature valid for the embedded certificate (x5chain) · ${certificate.subject} · ${formatDate(certificate.notBefore)} to ${formatDate(certificate.notAfter)}`,
+                    `Signatur für das eingebettete Zertifikat gültig (x5chain) · ${certificate.subject} · ${formatDate(certificate.notBefore)} bis ${formatDate(certificate.notAfter)}`
+                )
+            )
+        );
+    else
+        refute(
+            failed(
+                msg(
+                    `Signature invalid for the embedded certificate. ${signature.reason}`,
+                    `Die Signatur ist für das eingebettete Zertifikat ungültig. ${signature.reason}`
+                )
+            )
+        );
 
     if (!validation) {
         entry.trust = 'unchecked';
@@ -606,7 +665,9 @@ function checkSign1(
                     'Importieren Sie die externen Originalnutzdaten, um diese Gegensignatur zu prüfen.'
                 ),
                 verify: (key, understood = []) =>
-                    kind.verify(message, countersignature, key, { ...options, alsoUnderstood: understood }),
+                    withAndWithoutAad({ ...options, alsoUnderstood: understood }, (each) =>
+                        kind.verify(message, countersignature, key, each)
+                    ),
                 verifyChain: null,
             };
             list.push(signer);
@@ -694,9 +755,13 @@ function checkSign(
             // The library applies `alsoUnderstood` to the message body too, but
             // nobody processes a certificate that stands there.
             const body = verifyCriticalHeaderParameters(message.protectedHeader, message.unprotectedHeader);
-            return body.verified ? message.verify(signature, key, { ...options, alsoUnderstood: understood }) : body;
+            if (!body.verified) return body;
+            return withAndWithoutAad({ ...options, alsoUnderstood: understood }, (each) =>
+                message.verify(signature, key, each)
+            );
         },
-        verifyChain: (anchors, chainOptions) => message.verifyWithCertificateChain(signature, anchors, chainOptions),
+        verifyChain: (anchors, chainOptions) =>
+            withAndWithoutAad(chainOptions, (each) => message.verifyWithCertificateChain(signature, anchors, each)),
     }));
     const signers = new Signers(list);
     const entries = list.flatMap((signer, index): Entry[] => {
@@ -780,16 +845,36 @@ function uncheckedNotice(name: string): Message {
           );
 }
 
-export function collectSignatures(
-    value: CborValue,
-    keyText: string | null,
-    payload: Uint8Array | null,
-    time: CertificateTime,
-    content: Embedded,
-    locations: Locations
-) {
+/** One notice for all private keys, at the first of them. */
+function privateKeyNotice(count: number, path: string, start: number | undefined): Notice {
+    const one = count === 1;
+    const text = msg(
+        `This document contains ${one ? 'a private or secret key' : `${count} private or secret keys`}. ` +
+            'Whoever has it can sign or decrypt in the name of its owner. ' +
+            'It did not leave this page. Do not pass the document on, and replace the key if others have seen it.',
+        `Dieses Dokument enthält ${one ? 'einen privaten oder geheimen Schlüssel' : `${count} private oder geheime Schlüssel`}. ` +
+            'Wer ihn hat, kann im Namen seines Inhabers signieren oder entschlüsseln. ' +
+            'Er hat diese Seite nicht verlassen. Geben Sie das Dokument nicht weiter und ersetzen Sie den Schlüssel, falls andere ihn gesehen haben.'
+    );
+    const diagnostic = issue('key', 'WARN_PRIVATE_KEY', text.en, path, start);
+    diagnostic.severity = 'warning';
+    return {
+        name: msg('private key', 'privater Schlüssel'),
+        path,
+        text,
+        summary: one
+            ? msg('contains a private key', 'enthält einen privaten Schlüssel')
+            : msg(`contains ${count} private keys`, `enthält ${count} private Schlüssel`),
+        diagnostic,
+    };
+}
+
+export function collectSignatures(value: CborValue, evidence: Evidence, content: Embedded, locations: Locations) {
     const list: Signature[] = [];
     const notices: Notice[] = [];
+    // Diagnosed once it is known whether any signature covers the external data.
+    const undiagnosed: [Signature, number | undefined][] = [];
+    const privateKeys: { item: CborValue; path: string }[] = [];
     // The arrays within a COSE message are parts of it, not messages of their own.
     const parts = new Set<CborValue>();
     let supplied: SuppliedKeys | undefined;
@@ -813,6 +898,7 @@ export function collectSignatures(
 
     walkContent(value, content, (item, path, prefix) => {
         const where = () => formatPath(prefix, path, locations.get(item)?.start);
+        if (isPrivateKey(item)) privateKeys.push({ item, path: where() });
         if (item.type !== 'tag') {
             const name = parts.has(item) ? null : untaggedMessage(item);
             if (name) {
@@ -848,17 +934,18 @@ export function collectSignatures(
             : signatures.length;
         if (list.length + Math.max(count, 1) > MAX_SIGNATURES) tooManySignatures();
         // The key editor is hidden for unsigned documents. Parse its contents only on first use.
-        supplied ??= { ...readVerificationKey(keyText), time };
+        supplied ??= { ...readVerificationKey(evidence.keyText), time: evidence.time };
         try {
             const message = sign1 ? CoseSign1.parse(item, PARSE_LIMITS) : CoseSign.parse(item, PARSE_LIMITS);
-            const options = verificationOptions(message, payload);
+            const options = verificationOptions(message, evidence);
             const entries =
                 message instanceof CoseSign1
                     ? checkSign1(message, item, headers, where(), supplied, options)
                     : checkSign(message, signatures, headers, where(), supplied, options);
             for (const { entry, node } of entries) {
-                diagnose(entry, locations.get(node ?? item)?.start, supplied.error !== null);
-                list.push({ ...entry, detached: message.isDetached });
+                entry.detached = message.isDetached;
+                undiagnosed.push([entry, locations.get(node ?? item)?.start]);
+                list.push(entry);
             }
         } catch (error) {
             if (error instanceof LimitError) throw error;
@@ -876,13 +963,26 @@ export function collectSignatures(
     });
 
     if (list.length > MAX_SIGNATURES) tooManySignatures();
+    const covered = evidence.aadCovered || list.some((entry) => entry.coversAad);
+    for (const [entry, start] of undiagnosed) {
+        if (entry.coversAad) entry.lines.push(AAD_COVERED);
+        else if (entry.coversAad === false)
+            entry.lines.push(
+                covered ? pending(AAD_IGNORED) : { kind: 'warn', code: AAD_NOT_COVERED, text: AAD_IGNORED }
+            );
+        diagnose(entry, start, Boolean(supplied?.error));
+    }
+    if (privateKeys.length)
+        notices.unshift(
+            privateKeyNotice(privateKeys.length, privateKeys[0].path, locations.get(privateKeys[0].item)?.start)
+        );
     return {
         signatures: list,
         notices,
         verification: {
             descriptions: supplied?.keys.map((key) => key.description) ?? [],
             error: supplied?.error ?? null,
-            certificateTime: list.some((entry) => entry.trust && entry.trust !== 'unchecked') ? time : null,
+            certificateTime: list.some((entry) => entry.trust && entry.trust !== 'unchecked') ? evidence.time : null,
         },
     };
 }
