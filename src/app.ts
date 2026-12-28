@@ -124,7 +124,8 @@ function failRun(message: Message, code = 'ERR_VALIDATION') {
 }
 
 // Keep these fields visible and focused while they are being edited.
-const isVerificationField = (target: EventTarget | null) => target === $('verifyKey') || target === $('validationTime');
+const isVerificationField = (target: EventTarget | null) =>
+    target === $('verifyKey') || target === $('validationTime') || target === $('secondInput');
 
 function run() {
     // Other keys, limits or times judge the original differently too.
@@ -239,6 +240,7 @@ function start() {
             text: binary ? '' : text,
             binary,
             payload,
+            second: state.mode === 'decode' ? $('secondInput').value : null,
             validationTime,
             keyText,
             maxKiB,
@@ -260,10 +262,12 @@ function scheduleRun(event: Event) {
     stopRun();
     if (event.target === $('input') && state.mode === 'decode') resetImports();
     state.inputs[state.mode] = $('input').value;
+    if (event.target === $('secondInput')) setText($('secondStatus'), '');
     if (isVerificationField(event.target)) {
         $('sigList').replaceChildren();
         setText($('sigMeta'), '');
         $('keyStatus').replaceChildren();
+        $('sessionResult').replaceChildren();
     } else {
         $('results').hidden = true;
     }
@@ -343,8 +347,15 @@ function resetPayload() {
     $('removePayload').hidden = true;
 }
 
+function resetSecond() {
+    $('secondInput').value = '';
+    $('secondFile').value = '';
+    setText($('secondStatus'), '');
+}
+
 function resetImports() {
     resetPayload();
+    resetSecond();
     state.tamper = null;
     hideDemo();
     state.binary = null;
@@ -404,7 +415,41 @@ async function importFile(file: File | undefined, detached: boolean) {
     run();
 }
 
+/** Loads the other document of a charging session into its text field. */
+async function importSecond(file: File | undefined) {
+    if (!file) return;
+    stopRun();
+    const id = importId;
+    resetSecond();
+    try {
+        validateFileSize(file.size, $('maxKiB').valueAsNumber);
+        if (!file.size) throw new LocalizedError(msg('Empty CBOR file.', 'Die CBOR-Datei ist leer.'));
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        if (id !== importId) return;
+        $('secondInput').value = bytesToHex(bytes);
+        setText($('secondStatus'), msg(`${file.name} · ${bytes.length} bytes`, `${file.name} · ${bytes.length} Byte`));
+    } catch (error) {
+        if (id !== importId) return;
+        setText(
+            $('secondStatus'),
+            msg(
+                errorMessage(error),
+                error instanceof LocalizedError ? error.de : 'Die Datei konnte nicht gelesen werden.'
+            )
+        );
+    }
+    run();
+}
+
 function initImports() {
+    $('openSecond').onclick = () => $('secondFile').click();
+    $('secondFile').onchange = () => importSecond($('secondFile').files?.[0]);
+    $('clearSecond').onclick = () => {
+        resetSecond();
+        // The button disappears. Keep the focus next to it.
+        $('secondInput').focus();
+        run();
+    };
     $('openFile').onclick = () => $('binaryFile').click();
     $('binaryFile').onchange = () => importFile($('binaryFile').files?.[0], false);
     $('payloadFile').onchange = () => importFile($('payloadFile').files?.[0], true);
@@ -466,7 +511,7 @@ export function init(url: string) {
         }
     });
 
-    for (const id of ['input', 'verifyKey', 'validationTime', 'maxKiB', 'maxDepth'] as const)
+    for (const id of ['input', 'verifyKey', 'validationTime', 'secondInput', 'maxKiB', 'maxDepth'] as const)
         $(id).addEventListener('input', scheduleRun);
     $('cancelRun').addEventListener('click', () => {
         stopRun();

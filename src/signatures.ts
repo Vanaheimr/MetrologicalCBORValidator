@@ -350,7 +350,12 @@ function checkSigner(
     }
 
     const { verifyChain } = signer;
-    const verify = (key: CoseKey) => signers.verify(signer, key);
+    const confirm = (key: CoseKey) => (entry.confirmedBy = bytesToHex(key.thumbprintInput()));
+    const verify = (key: CoseKey) => {
+        const result = signers.verify(signer, key);
+        if (result.verified) confirm(key);
+        return result;
+    };
     const anchors = verifyChain ? supplied.keys.map((key) => key.anchor).filter((anchor) => anchor !== null) : [];
     if (!chain || !anchors.length) {
         const line = checkWithSuppliedKeys(supplied, signer.source.keyIdentifier, verify, (key) =>
@@ -376,6 +381,7 @@ function checkSigner(
     const validation = anchors.length ? chain.validate(anchors, { at }) : null;
     const binding = verifyChain && validation?.verified ? verifyChain(anchors, { at, ...options }) : null;
     const signature = binding?.verified ? binding : verify(chain.publicKey());
+    if (binding?.verified) confirm(chain.publicKey());
     const certificate = chain.endEntity;
     entry.lines.push(
         signature.verified

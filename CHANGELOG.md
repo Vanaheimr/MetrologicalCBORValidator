@@ -30,6 +30,11 @@ release are listed by date.
   older messages can be checked after their certificate expired. The verdict
   names a chosen time, and reports record it as `document.certificateTime`.
 
+- A charging session is checked from its start to its end reading: signatures,
+  meter, transaction, order in time and the exact amount of energy. The end
+  reading may stand in a second document. A session that does not add up gets
+  the warning `WARN_CHARGING_SESSION`.
+- The signed transaction of the specification is one of the examples.
 - A demo flips a single bit of a document and shows which check notices it.
   The original can be restored at any time.
 

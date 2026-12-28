@@ -232,6 +232,36 @@ The schema accepts earlier version 1 reports without `diagnostics` or
 `document.certificateTime`. Current exports always include both. All objects have closed property sets.
 The schema and Ajv stay outside the three files deployed to the browser.
 
+## Checking a charging session
+
+If a document holds a start or an end reading of a charging transaction, the
+page shows the panel **Charging session**. It recognizes maps as in the signed
+example of the specification: `context` is `Transaction.Begin` or
+`Transaction.End`, next to `time`, `meter`, `energy` and `transaction`. Both
+readings may stand in one document, such as the example **Signed
+transaction**. Otherwise add the document with the other reading under
+**Second document**. It is checked with the same keys and limits.
+
+The page checks that
+
+- the innermost signature around each reading is valid,
+- both readings name the same meter and are signed with the same key,
+- both name the same transaction, and so does the station that bundles them,
+- the end reading is newer than the start reading,
+- the meter did not count backwards.
+
+The amount is the exact decimal difference in the unit and prefix of the start
+reading. Nothing is converted between Wh and J. The errors of two readings of
+one meter are related, and tag 44252 does not state how much. The page
+therefore gives the bounds of the standard uncertainty of the amount, |u₁ − u₂|
+and u₁ + u₂, and no single value.
+
+The session is confirmed only if nothing was left open in either document. If
+it does not add up, an otherwise green verdict turns into a warning
+(`WARN_CHARGING_SESSION`). The JSON report contains this warning, but not the
+amount or the second document. The result is a technical check. It does not
+replace an assessment under calibration law.
+
 ## Trying a manipulation
 
 Open **Try a manipulation** below the status line to see what a signature is

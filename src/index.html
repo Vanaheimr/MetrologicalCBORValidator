@@ -187,6 +187,48 @@
             <section id="results" hidden>
                 <div class="panel" id="notices" hidden></div>
 
+                <div class="panel" id="sessionPanel" hidden>
+                    <div class="panel-head">
+                        <h2 data-de="Ladevorgang">Charging session</h2>
+                        <span class="panel-meta" id="sessionMeta"></span>
+                    </div>
+                    <div id="sessionResult"></div>
+                    <div id="secondDocument" class="sig-key" hidden>
+                        <label for="secondInput">
+                            <span data-de="Zweites Dokument">Second document</span>
+                            <span
+                                class="unit-note"
+                                data-de="— mit dem fehlenden Anfangs- oder Endwert, hexadezimal oder als Base64. Es wird mit denselben Schlüsseln geprüft."
+                                >— with the missing start or end reading, as hexadecimal or Base64. It is checked with
+                                the same keys.</span
+                            >
+                        </label>
+                        <textarea
+                            id="secondInput"
+                            rows="3"
+                            spellcheck="false"
+                            autocomplete="off"
+                            autocapitalize="off"
+                        ></textarea>
+                        <div class="time-field">
+                            <button class="action" type="button" id="openSecond" data-de="Zweite .cbor öffnen">
+                                Open second .cbor
+                            </button>
+                            <input type="file" id="secondFile" hidden />
+                            <button
+                                class="action"
+                                type="button"
+                                id="clearSecond"
+                                hidden
+                                data-de="Zweites Dokument entfernen"
+                            >
+                                Remove second document
+                            </button>
+                        </div>
+                        <div id="secondStatus" role="status"></div>
+                    </div>
+                </div>
+
                 <div class="panel" id="readingsPanel" hidden>
                     <div class="panel-head">
                         <h2 data-de="Messwerte">Metrological readings</h2>

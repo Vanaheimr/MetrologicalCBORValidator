@@ -1,6 +1,6 @@
 import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CborError, cbor, decode, encode, hexToBytes, bytesToHex } from '@vanaheimr/metrological-cbor';
+import { CborError, cbor, decode, encode, hexToBytes, bytesToHex, jsonToMcbor } from '@vanaheimr/metrological-cbor';
 import { CborError as CoseCborError } from '@vanaheimr/cose';
 import { prepareJson } from '../src/json.ts';
 import {
@@ -15,6 +15,7 @@ import { rangeLabel, locateBytes, containsByte } from '../src/offsets.ts';
 import { inspectDocument, decoderLimits, checkOutput, LimitError } from '../src/limits.ts';
 import { validationReport, isVerified, signatureStatus } from '../src/report.ts';
 import { flipBit, outcome, snapshot } from '../src/tamper.ts';
+import { parseInstant } from '../src/session.ts';
 import { handleRequest } from '../src/worker.ts';
 import { preferredLanguage } from '../src/i18n.ts';
 import { explanation } from '../src/diagnostics-de.ts';
@@ -573,6 +574,156 @@ test('the manipulation demo changes one content bit and names the check that not
     assert.match(outcome(state('ok'), state('error', false)).text.en, /can no longer be read/);
     assert.match(outcome(state('ok'), state('warn')).text.en, /no longer follows the rules/);
     assert.deepEqual(handleRequest({ ...request, mode: 'encode', text: '"5.0 mA"' }).targets, []);
+});
+
+test('a charging session needs matching, signed readings and is never guessed', () => {
+    const meter = CoseKey.fromPrivateScalar(meterKey().curve, new Uint8Array(32).fill(9), {
+        algorithm: CoseAlgorithms.ESP256,
+        keyIdentifier: new TextEncoder().encode('meter-1'),
+    });
+    const publicKey = (key) => bytesToHex(key.publicKey().toBytes());
+    const record = (changes = {}) => {
+        const { time = '2026-08-15T08:14:00Z', ...rest } = changes;
+        const json = {
+            meter: '1ISA0000000042',
+            transaction: 'a4f1c9e2',
+            context: 'Transaction.Begin',
+            energy: '(1234.567 ±12.3) kWh, k=2',
+            ...rest,
+            time,
+        };
+        for (const name in json) if (json[name] === null) delete json[name];
+        return jsonToMcbor(json, { readings: 'auto' });
+    };
+    const end = (changes = {}) =>
+        record({
+            context: 'Transaction.End',
+            time: '2026-08-15T09:02:00Z',
+            energy: '(1259.869 ±12.6) kWh, k=2',
+            ...changes,
+        });
+    const sign = (bytes, key = meter) => bytesToHex(CoseSign1.sign(bytes, key).toBytes());
+    const check = (text, second = '', keyText = publicKey(meter), more = {}) =>
+        handleRequest({ ...request, text, second, keyText, ...more });
+    const session = (...args) => check(...args).session;
+    const texts = (result) => result.checks.map(({ kind, text }) => `${kind}: ${text.en}`).join('\n');
+
+    // The signed example of the specification, with its published difference.
+    const example = buildExamples().decode.find((each) => each.label.en === 'Signed transaction');
+    assert.equal(example.value, signedRecord);
+    const complete = check(example.value, '', example.key);
+    assert.equal(complete.verdict.kind, 'ok');
+    assert.equal(complete.session.kind, 'ok');
+    assert.equal(complete.session.amount, '25.302 kWh');
+    assert.equal(complete.session.station, 'DE*GEF*E12345678*1');
+    assert.equal(complete.session.incomplete, false);
+    assert.match(texts(complete.session), /48 min after the start/);
+    assert.match(texts(complete.session), /signed with the same key/);
+    assert.match(texts(complete.session), /between 0\.15 kWh and 12\.45 kWh/);
+    structuredClone(complete.session);
+    assert.equal(session(example.value, '', '').kind, 'warn');
+
+    // Two documents, in either order.
+    const [first, last] = [sign(record()), sign(end())];
+    for (const pair of [
+        [first, last],
+        [last, first],
+    ]) {
+        const result = session(...pair);
+        assert.equal(result.kind, 'ok', texts(result));
+        assert.equal(result.amount, '25.302 kWh');
+        assert.equal(result.incomplete, true);
+        assert.equal(result.begin.second, pair[0] === last);
+    }
+    assert.equal(session(first).kind, 'idle');
+    assert.match(session(first).summary.en, /Only the start reading/);
+    assert.match(session(last).summary.en, /Only the end reading/);
+    assert.equal(session('a0'), null);
+    assert.equal(check('{"context":"Transaction.Begin"}', '', '', { mode: 'encode' }).session, null);
+
+    // Prefixes and scales stay exact, beyond the range of a JavaScript number.
+    const amount = (a, b) => session(sign(record({ energy: a })), sign(end({ energy: b }))).amount;
+    assert.equal(amount('1.5 kWh', '2500 Wh'), '1.000 kWh');
+    assert.equal(amount('9007199254740993.1 Wh', '9007199254740994.3 Wh'), '1.2 Wh');
+    assert.equal(amount('5 Wh', '5 Wh'), '0 Wh');
+    assert.equal(amount('5 Wh', '1 kWh'), '995 Wh');
+    assert.equal(amount('2 MWh', '2000.5 kWh'), '0.0005 MWh');
+
+    const cases = [
+        ['error', /does not count backwards/, end({ energy: '1234.566 kWh' })],
+        ['error', /older than the start/, end({ time: '2026-08-15T08:13:59Z' })],
+        ['error', /older than the start/, end({ time: '2026-08-15T09:02:00+02:00' })],
+        ['error', /different meters/, end({ meter: 'other' })],
+        ['error', /Different transactions/, end({ transaction: 'other' })],
+        ['error', /not given in Wh or J/, end({ energy: '5 A' })],
+        ['warn', /same time/, end({ time: '2026-08-15T08:14:00Z' })],
+        ['warn', /no complete time/, end({ time: '2026-08-15T09:02:00' })],
+        ['warn', /no complete time/, end({ time: '2026-02-30T09:02:00Z' })],
+        ['warn', /does not name its meter/, end({ meter: null })],
+        ['warn', /does not name its transaction/, end({ transaction: null })],
+        ['warn', /no energy as a metrological value/, end({ energy: 'much' })],
+        ['warn', /different units/, end({ energy: '5 MJ' })],
+        ['ok', /only one reading states its uncertainty/, end({ energy: '1259.869 kWh' })],
+    ];
+    for (const [kind, reason, bytes] of cases) {
+        const result = session(first, sign(bytes));
+        assert.equal(result.kind, kind, texts(result));
+        assert.match(texts(result), reason);
+    }
+
+    // A meter number proves nothing. Another signer or none is no confirmation.
+    const keys = `${publicKey(meter)}\n${operatorKey}`;
+    const forged = session(first, sign(end(), secondSigner), keys);
+    assert.equal(forged.kind, 'warn');
+    assert.match(texts(forged), /signed with different keys/);
+    const unsigned = check(bytesToHex(record()), bytesToHex(end()));
+    assert.equal(unsigned.session.kind, 'warn');
+    assert.match(texts(unsigned.session), /not signed/);
+    assert.equal(unsigned.verdict.kind, 'ok');
+    const changed = flipBit(hexToBytes(last), last.length / 2 - 1);
+    assert.equal(session(first, bytesToHex(changed)).kind, 'error');
+
+    // The second document has to be sound as well.
+    assert.match(texts(session(first, 'a0')), /holds no start or end reading/);
+    assert.match(texts(session(first, 'ff')), /cannot be read/);
+    assert.match(texts(session(first, first)), /there are 2 and 0/);
+    assert.equal(session(first, first).amount, null);
+    assert.match(check(first, 'a'.repeat(2050), '', { maxKiB: 1 }).error, /Second document exceeds 1 KiB/);
+
+    // A sound document cannot stay green if its session is not.
+    const wrong = check(first, sign(cases[0][2]));
+    assert.equal(wrong.verdict.kind, 'warn');
+    assert.match(wrong.verdict.message.en, /does not add up/);
+    const finding = wrong.diagnostics.find((each) => each.code === 'WARN_CHARGING_SESSION');
+    assert.equal(finding.severity, 'warning');
+
+    // The station must not bundle readings of another transaction.
+    const bundle = (transaction) =>
+        bytesToHex(
+            CoseSign1.sign(
+                encode(
+                    cbor.map([
+                        [
+                            cbor.text('readings'),
+                            cbor.array([cbor.bytes(hexToBytes(first)), cbor.bytes(hexToBytes(last))]),
+                        ],
+                        [cbor.text('transaction'), cbor.text(transaction)],
+                    ])
+                ),
+                secondSigner
+            ).toBytes()
+        );
+    assert.equal(session(bundle('a4f1c9e2'), '', keys).kind, 'ok');
+    assert.equal(session(bundle('other'), '', keys).kind, 'error');
+    // The meter is confirmed, but the signature of the station is not.
+    const open = session(bundle('a4f1c9e2'));
+    assert.equal(open.kind, 'warn');
+    assert.match(texts(open), /further findings/);
+
+    assert.equal(parseInstant('2026-08-15T10:14:00+02:00'), Date.UTC(2026, 7, 15, 8, 14));
+    assert.equal(parseInstant('2026-08-15T06:14:00.5-02:00'), Date.UTC(2026, 7, 15, 8, 14, 0, 500));
+    for (const text of [null, '', 'now', '2026-08-15', '2026-08-15T10:14:00+24:00'])
+        assert.ok(Number.isNaN(parseInstant(text)));
 });
 
 test('the validation time is read as UTC and never guessed', () => {

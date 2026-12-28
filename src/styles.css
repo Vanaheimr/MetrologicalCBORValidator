@@ -602,6 +602,43 @@ button.copy:hover {
 #tamper p {
     margin: 8px 0;
 }
+.session-summary,
+.session-amount {
+    margin: 0;
+    padding: 10px 14px 0;
+    font-weight: 600;
+}
+.session-amount {
+    padding-top: 2px;
+    font-size: 1.5rem;
+}
+.session-readings {
+    padding: 8px 14px 0;
+}
+.session-readings :is(th, td) {
+    padding: 3px 18px 3px 0;
+    font-size: 0.85rem;
+    text-align: left;
+    vertical-align: baseline;
+    overflow-wrap: anywhere;
+}
+.session-readings th {
+    overflow-wrap: normal;
+}
+.session-path {
+    font-family: var(--mono);
+    color: var(--muted);
+}
+.session-checks {
+    padding: 8px 14px 12px;
+}
+#secondDocument {
+    border-top: 1px solid var(--border-soft);
+    border-bottom: 0;
+}
+#secondDocument .time-field {
+    margin-top: 8px;
+}
 .tamper-actions,
 #tamperTargets {
     display: flex;
@@ -865,7 +902,7 @@ pre.json {
     margin-bottom: 6px;
 }
 
-textarea#verifyKey {
+textarea:is(#verifyKey, #secondInput) {
     width: 100%;
     resize: vertical;
     padding: 7px 10px;

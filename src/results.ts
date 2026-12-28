@@ -1,7 +1,9 @@
 import type {
+    Check,
     Diagnostic,
     Notice,
     Reading,
+    Session,
     Signature,
     Status,
     ValidationResult,
@@ -76,6 +78,56 @@ function renderReadings(readings: Reading[], jump: Jump) {
     }
 }
 
+const checkLine = ({ kind, text }: Check) =>
+    h(
+        'div',
+        `sig-line sig-${kind}`,
+        h('span', 'sig-icon', { ok: '✓', error: '✕', idle: '·', warn: '△' }[kind]),
+        h('span', null, text)
+    );
+
+function renderSession(session: Session | null) {
+    $('sessionPanel').hidden = !session;
+    $('sessionResult').replaceChildren();
+    $('sessionMeta').replaceChildren();
+    if (!session) return;
+    const { kind, summary, amount, begin, end, station, checks } = session;
+    if (station) $('sessionMeta').textContent = station;
+    const rows = [[msg('Start', 'Anfang'), begin] as const, [msg('End', 'Ende'), end] as const].flatMap(
+        ([name, reading]) =>
+            reading
+                ? [
+                      h(
+                          'tr',
+                          null,
+                          (() => {
+                              const cell = h('th', null, name);
+                              cell.scope = 'row';
+                              return cell;
+                          })(),
+                          h('td', null, reading.energy ?? '—'),
+                          h('td', null, reading.time ?? '—'),
+                          h(
+                              'td',
+                              'session-path',
+                              reading.second
+                                  ? msg(`second document: ${reading.path}`, `zweites Dokument: ${reading.path}`)
+                                  : reading.path
+                          )
+                      ),
+                  ]
+                : []
+    );
+    $('sessionResult').append(
+        h('p', `session-summary sig-${kind}`, summary),
+        ...(amount ? [h('p', 'session-amount', amount)] : []),
+        h('div', 'session-readings', h('table', null, h('tbody', null, ...rows))),
+        h('div', 'session-checks', ...checks.map(checkLine))
+    );
+    $('secondDocument').hidden = !session.incomplete;
+    $('clearSecond').hidden = !$('secondInput').value;
+}
+
 // COSE structures without a check would otherwise pass for confirmed ones.
 function renderNotices(notices: Notice[], jump: Jump) {
     $('notices').hidden = notices.length === 0;
@@ -145,14 +197,7 @@ function renderSignatures(signatures: Signature[], verification: VerificationInf
                     h('span', 'sig-path', entry.path),
                     jumpButton(entry.diagnostic, jump)
                 ),
-                ...entry.lines.map((line) =>
-                    h(
-                        'div',
-                        `sig-line sig-${line.kind}`,
-                        h('span', 'sig-icon', { ok: '✓', error: '✕', idle: '·', warn: '△' }[line.kind]),
-                        h('span', null, line.text)
-                    )
-                )
+                ...entry.lines.map(checkLine)
             )
         )
     );
@@ -195,6 +240,7 @@ export function showFailure(result: ValidationError, options?: InspectOptions) {
     outputs.diag = outputs.json = '';
     const jump = inspectBytes(bytes, null, diagnostics, options);
     renderNotices([], jump);
+    renderSession(null);
     renderReadings([], jump);
     renderSignatures([], { descriptions: [], error: null, certificateTime: null }, jump);
     const button = jumpButton(diagnostics[0], jump);
@@ -214,6 +260,7 @@ export function showResults(result: ValidationResult, options?: InspectOptions) 
     $('detached').hidden = !signatures.some((entry) => entry.detached);
 
     renderNotices(result.notices, jump);
+    renderSession(result.session);
     renderReadings(readings, jump);
     renderSignatures(signatures, verification, jump);
 

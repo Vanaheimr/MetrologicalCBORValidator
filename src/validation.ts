@@ -13,6 +13,7 @@ import { locateBytes } from './offsets.ts';
 import { isFailed, signatureSummary, noticeSummary } from './report.ts';
 import type { CborValue } from '@vanaheimr/metrological-cbor';
 import type {
+    CertificateTime,
     Diagnostic,
     Notice,
     Signature,
@@ -28,6 +29,7 @@ import { COSE_TAGS } from './content.ts';
 import { collectReadings } from './readings.ts';
 import { collectSignatures } from './signatures.ts';
 import { tamperTargets } from './tamper.ts';
+import { checkSession, type SessionDocument } from './session.ts';
 import { JSON_TOKEN, prepareJson } from './json.ts';
 
 type Limits = ReturnType<typeof decoderLimits>;
@@ -203,6 +205,30 @@ function decodeVerdict(
     };
 }
 
+/** Decodes the other document of a charging session and judges it like the first. */
+function readSecond(
+    text: string,
+    keyText: string | null,
+    time: CertificateTime,
+    maxDepth: number,
+    maxKiB: number
+): SessionDocument | ValidationError {
+    // Hexadecimal takes two characters per byte. The limit applies to the document.
+    if (text.length > maxKiB * 2048)
+        limit(msg(`Second document exceeds ${maxKiB} KiB.`, `Das zweite Dokument überschreitet ${maxKiB} KiB.`));
+    const input = decodeInput(text, decoderLimits(maxDepth), null);
+    if ('error' in input) return input;
+    validateFileSize(input.bytes.length, maxKiB);
+    const { value, bytes } = input;
+    const strict = !input.strictError;
+    const { embedded, content } = inspectDocument(value, maxDepth, COSE_TAGS);
+    const locations = locateBytes(bytes, value, embedded);
+    const readings = collectReadings(value, strict, content, locations);
+    const { signatures, notices, verification } = collectSignatures(value, keyText, null, time, content, locations);
+    const verdict = decodeVerdict(input, readings, signatures, notices, verification);
+    return { value, strict, content, locations, signatures, verification, verdict };
+}
+
 // Worker boundary. Only display data crosses back to the page, never
 // parsed keys, certificate objects or library-specific error instances.
 export function analyze({
@@ -214,6 +240,7 @@ export function analyze({
     maxKiB,
     binary,
     payload,
+    second,
     validationTime,
 }: ValidationRequest): ValidationResponse {
     if (binary) validateFileSize(binary.length, maxKiB);
@@ -259,8 +286,29 @@ export function analyze({
                           : 'Messwerterkennung deaktiviert')
               ),
           };
+    const session = decode
+        ? checkSession(
+              { value, strict, content, locations, signatures, verification, verdict },
+              second?.trim() ? readSecond(second, keyText, time, maxDepth, maxKiB) : null
+          )
+        : null;
+    // A sound document can still belong to a session that is not. A failed one says so already.
+    if (session?.kind === 'error' && verdict.kind !== 'error') {
+        const reason = session.checks.find((check) => check.kind === 'error')?.text ?? session.summary;
+        const finding = issue('validator', 'WARN_CHARGING_SESSION', `${session.summary.en} ${reason.en}`);
+        finding.severity = 'warning';
+        diagnostics.push(finding);
+        verdict.kind = 'warn';
+        verdict.message = msg(
+            `${verdict.message.en} · ${session.summary.en}`,
+            `${verdict.message.de} · ${session.summary.de}`
+        );
+    }
+
     // Translations are presentation data. Keep the validation budget independent of language.
-    checkOutput(JSON.stringify({ readings, signatures, notices, verification }, (_key, value) => value?.en ?? value));
+    checkOutput(
+        JSON.stringify({ readings, signatures, notices, session, verification }, (_key, value) => value?.en ?? value)
+    );
     return {
         value,
         strict,
@@ -268,6 +316,7 @@ export function analyze({
         readings,
         signatures,
         notices,
+        session,
         targets: decode ? tamperTargets(bytes, value, content, locations) : [],
         verification,
         verdict,

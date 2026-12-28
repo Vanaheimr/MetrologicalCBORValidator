@@ -18,6 +18,8 @@ export interface ValidationRequest {
     keyText: string | null;
     binary: Uint8Array | null;
     payload: Uint8Array | null;
+    // The other document of a charging session, as hexadecimal or Base64.
+    second?: string | null;
     // Milliseconds since 1970 at which certificate chains have to be valid. Now, if absent.
     validationTime?: number | null;
     detect: boolean;
@@ -53,6 +55,8 @@ export interface Signature {
     trust?: 'trusted' | 'failed' | 'unchecked';
     trustFailure?: boolean;
     detached?: boolean;
+    // Identifies the public key the signature is valid for.
+    confirmedBy?: string;
     diagnostic?: Diagnostic;
 }
 
@@ -82,6 +86,27 @@ export type Reading = {
     path: string;
     text: string;
 } & ({ ok: true; note: string | null } | { ok: false; diagnostic: Diagnostic; note?: never });
+
+/** A start or end reading of a charging session. */
+export interface SessionReading {
+    path: string;
+    // Whether it stands in the second document.
+    second: boolean;
+    energy: string | null;
+    time: string | null;
+}
+
+export interface Session {
+    kind: Status;
+    summary: Message;
+    amount: string | null;
+    begin: SessionReading | null;
+    end: SessionReading | null;
+    station: string | null;
+    checks: Check[];
+    // Whether the document alone lacks one of the two readings.
+    incomplete: boolean;
+}
 
 export interface Verdict {
     kind: Exclude<Status, 'idle'>;
@@ -113,6 +138,7 @@ export interface ValidationResult {
     signatures: Signature[];
     notices: Notice[];
     targets: TamperTarget[];
+    session: Session | null;
     verification: VerificationInfo;
     verdict: Verdict;
     diag: string;

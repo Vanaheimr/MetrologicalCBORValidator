@@ -785,6 +785,106 @@ test.describe('CBOR → JSON', () => {
     });
 });
 
+test.describe('charging session', () => {
+    const panel = (page) => page.locator('#sessionPanel');
+    const summary = (page) => page.locator('.session-summary');
+    const second = (page) => page.getByLabel('Second document');
+    // The two readings of the signed example, each as the message the meter signed.
+    const start = signedRecord.indexOf('58DDD28445A1');
+    const end = signedRecord.indexOf('58DBD28445A1');
+    const readings = [
+        signedRecord.slice(start + 4, start + 4 + 0xdd * 2),
+        signedRecord.slice(end + 4, end + 4 + 0xdb * 2),
+    ];
+
+    test('checks a whole transaction and notices a changed reading', async ({ page }) => {
+        await page.getByRole('button', { name: '5.0 mA' }).click();
+        await expect(status(page)).toHaveClass(/\bok\b/);
+        await expect(panel(page)).toBeHidden();
+
+        await page.getByRole('button', { name: 'Signed transaction' }).click();
+        await expect(status(page)).toContainText('4 signatures verified');
+        await expect(summary(page)).toHaveText('Charging session confirmed.');
+        await expect(page.locator('.session-amount')).toHaveText('25.302 kWh');
+        await expect(page.locator('#sessionMeta')).toHaveText('DE*GEF*E12345678*1');
+        await expect(panel(page).getByRole('row')).toHaveCount(2);
+        await expect(panel(page)).toContainText('signed with the same key');
+        await expect(second(page)).toBeHidden();
+        await page.locator('#language').selectOption('de');
+        await expect(summary(page)).toHaveText('Ladevorgang bestätigt.');
+        await expect(panel(page)).toContainText('48 min nach dem Anfang');
+        await page.locator('#language').selectOption('en');
+
+        await page.locator('#tamper summary').click();
+        await page.locator('#tamper').getByRole('button', { name: 'Reading' }).click();
+        await expect(summary(page)).toHaveText('The charging session does not add up.');
+        await expect(panel(page)).toContainText('Start reading: the signature is not valid or not trusted.');
+
+        await verifyKey(page).fill('');
+        await expect(summary(page)).toHaveText('Charging session not fully confirmed.');
+    });
+
+    test('takes the end reading from a second document', async ({ page }) => {
+        await input(page).fill(readings[0]);
+        await expect(summary(page)).toContainText('Only the start reading is here.');
+        await verifyKey(page).fill(publicKeys.meter);
+        await expect(status(page)).toHaveClass(/\bok\b/);
+        await second(page).fill(readings[1]);
+        await expect(summary(page)).toHaveText('Charging session confirmed.');
+        await expect(second(page)).toBeFocused();
+        await expect(page.locator('.session-amount')).toHaveText('25.302 kWh');
+        await expect(panel(page).getByRole('row').nth(1)).toContainText('second document: $ » payload');
+        await expect(status(page)).toHaveClass(/\bok\b/);
+
+        await second(page).fill(readings[0]);
+        await expect(panel(page)).toContainText('Exactly one start and one end reading are needed');
+        await second(page).fill('not hex!');
+        await expect(panel(page)).toContainText('The second document cannot be read.');
+        await expect(status(page)).toContainText('The charging session does not add up.');
+        const report = JSON.parse((await download(page, 'exportReport')).data);
+        expect(report.document.diagnostics ?? report.diagnostics).toEqual(
+            expect.arrayContaining([expect.objectContaining({ code: 'WARN_CHARGING_SESSION', severity: 'warning' })])
+        );
+
+        const buffer = Buffer.from(readings[1], 'hex');
+        await page.locator('#secondFile').setInputFiles({ name: 'end.cbor', mimeType: 'application/cbor', buffer });
+        await expect(page.locator('#secondStatus')).toHaveText('end.cbor · 219 bytes');
+        await expect(summary(page)).toHaveText('Charging session confirmed.');
+        await page
+            .locator('#secondFile')
+            .setInputFiles({ name: 'empty.cbor', mimeType: 'application/cbor', buffer: Buffer.alloc(0) });
+        await expect(page.locator('#secondStatus')).toHaveText('Empty CBOR file.');
+        await expect(summary(page)).toContainText('Only the start reading is here.');
+
+        await second(page).fill(readings[1]);
+        await expect(summary(page)).toHaveText('Charging session confirmed.');
+        await page.getByRole('button', { name: 'Remove second document' }).click();
+        await expect(second(page)).toBeFocused();
+        await expect(second(page)).toHaveValue('');
+        await expect(summary(page)).toContainText('Only the start reading is here.');
+
+        // Another first document starts another session.
+        await second(page).fill(readings[1]);
+        await expect(summary(page)).toHaveText('Charging session confirmed.');
+        await input(page).fill(readings[1]);
+        await expect(summary(page)).toContainText('Only the end reading is here.');
+        await expect(second(page)).toHaveValue('');
+    });
+
+    test('is accessible in both colour schemes', async ({ page }) => {
+        for (const colorScheme of ['light', 'dark']) {
+            await page.emulateMedia({ colorScheme });
+            await page.getByRole('button', { name: 'COSE-signed record' }).click();
+            await expect(second(page)).toBeVisible();
+            const { violations } = await new AxeBuilder({ page })
+                .include('#sessionPanel')
+                .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
+                .analyze();
+            expect(violations.map((violation) => violation.id)).toEqual([]);
+        }
+    });
+});
+
 test.describe('manipulation demo', () => {
     const demo = (page) => page.locator('#tamper');
     const effect = (page) => page.locator('#tamperResult');
@@ -1123,6 +1223,8 @@ test.describe('accessibility', () => {
     });
 
     test('passes automated WCAG A and AA checks in the editor and results', async ({ page }) => {
+        // Four audits of the whole page. WebKit needs up to 10 seconds for each on a busy machine.
+        test.slow();
         const audit = async () => {
             const result = await new AxeBuilder({ page })
                 .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
