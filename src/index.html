@@ -155,6 +155,33 @@
                         Export report (JSON)
                     </button>
                 </div>
+                <details id="tamper" hidden>
+                    <summary data-de="Manipulation ausprobieren">Try a manipulation</summary>
+                    <p
+                        data-de="Ändern Sie ein einziges Bit und sehen Sie, welche Prüfung es bemerkt. Jede Änderung geht vom Original aus. Ein beliebiges Byte ändern Sie über „CBOR-Bytes“."
+                    >
+                        Change a single bit and see which check notices it. Every change starts from the original. Use
+                        “CBOR bytes” to change any other byte.
+                    </p>
+                    <div class="tamper-actions">
+                        <div
+                            id="tamperTargets"
+                            role="group"
+                            aria-label="Part to change"
+                            data-de-aria-label="Zu ändernde Stelle"
+                        ></div>
+                        <button
+                            type="button"
+                            id="restoreOriginal"
+                            class="action"
+                            hidden
+                            data-de="Original wiederherstellen"
+                        >
+                            Restore the original
+                        </button>
+                    </div>
+                    <div id="tamperResult" role="status"></div>
+                </details>
             </section>
 
             <section id="results" hidden>
@@ -287,6 +314,17 @@
                         ></div>
                         <div id="byteEnd" class="byte-note" tabindex="-1" hidden></div>
                         <p class="byte-note" id="selection" role="status"></p>
+                        <div class="byte-tools">
+                            <button
+                                type="button"
+                                id="tamperByte"
+                                class="action"
+                                hidden
+                                data-de="Ein Bit dieses Bytes ändern"
+                            >
+                                Change one bit of this byte
+                            </button>
+                        </div>
                         <p class="byte-note" id="byteHint">
                             Offsets start at 0. Select a byte or a row in Structure. Arrow keys move the selection.
                         </p>

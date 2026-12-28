@@ -25,6 +25,14 @@ export function isUnchecked(entry: Signature) {
     return entry.trust !== 'unchecked' && !isFailed(entry) && !isVerified(entry);
 }
 
+export type SignatureStatus = 'failed' | 'verified' | 'untrusted' | 'unchecked';
+
+export function signatureStatus(entry: Signature): SignatureStatus {
+    if (isFailed(entry)) return 'failed';
+    if (isVerified(entry)) return 'verified';
+    return entry.trust === 'unchecked' ? 'untrusted' : 'unchecked';
+}
+
 /** Explicit allowlist. Do not serialize raw messages, imported files, key material or the worker's internal Maps.
  */
 export function validationReport(context: ReportContext, result: ValidationResponse) {
@@ -62,13 +70,7 @@ export function validationReport(context: ReportContext, result: ValidationRespo
                 path: s.path,
                 title: s.title.en,
                 detached: !!s.detached,
-                status: isFailed(s)
-                    ? 'failed'
-                    : isVerified(s)
-                      ? 'verified'
-                      : s.trust === 'unchecked'
-                        ? 'untrusted'
-                        : 'unchecked',
+                status: signatureStatus(s),
                 trust: s.trust ?? null,
                 checks: s.lines.map(({ kind, text }) => ({ kind, text: text.en })),
             })),

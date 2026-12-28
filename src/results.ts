@@ -11,7 +11,7 @@ import type {
 import { bytesToHex } from '@vanaheimr/metrological-cbor';
 import { isFailed, isVerified, signatureSummary } from './report.ts';
 import { renderTree } from './tree.ts';
-import { inspectBytes } from './inspector.ts';
+import { inspectBytes, type InspectOptions } from './inspector.ts';
 import { msg, type Message, signatureCount } from './i18n.ts';
 import { explanation } from './diagnostics-de.ts';
 import { setText } from './language.ts';
@@ -169,7 +169,7 @@ export function showVerificationFields() {
     setText($('sigMeta'), '');
 }
 
-export function showFailure(result: ValidationError) {
+export function showFailure(result: ValidationError, options?: InspectOptions) {
     setStatus('error', msg(result.error, result.errorDe), result.details);
     const { bytes, diagnostics } = result;
     if (diagnostics[0]?.code === 'ERR_VERIFICATION_KEY_LIMIT') {
@@ -193,7 +193,7 @@ export function showFailure(result: ValidationError) {
     $('saveCanonical').onclick = null;
     outputs.hex = bytesToHex(bytes);
     outputs.diag = outputs.json = '';
-    const jump = inspectBytes(bytes, null, diagnostics);
+    const jump = inspectBytes(bytes, null, diagnostics, options);
     renderNotices([], jump);
     renderReadings([], jump);
     renderSignatures([], { descriptions: [], error: null, certificateTime: null }, jump);
@@ -201,11 +201,11 @@ export function showFailure(result: ValidationError) {
     if (button) $('status').append(button);
 }
 
-export function showResults(result: ValidationResult) {
+export function showResults(result: ValidationResult, options?: InspectOptions) {
     const { value, strict, embedded, readings, signatures, verification, verdict, diag, json, hex } = result;
     renderTree(value, strict, embedded, result.locations);
     $('treePanel').hidden = $('diagPanel').hidden = false;
-    const jump = inspectBytes(result.bytes, result.comparison, result.diagnostics);
+    const jump = inspectBytes(result.bytes, result.comparison, result.diagnostics, options);
     $('comparison').hidden = !json;
     $('saveCanonical').onclick = () =>
         download('deterministic.cbor', result.comparison.deterministic, 'application/cbor');

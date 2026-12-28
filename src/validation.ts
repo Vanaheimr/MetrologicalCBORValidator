@@ -27,6 +27,7 @@ import { errorMessage, diagnosticDetails, decoderIssue, failure, issue } from '.
 import { COSE_TAGS } from './content.ts';
 import { collectReadings } from './readings.ts';
 import { collectSignatures } from './signatures.ts';
+import { tamperTargets } from './tamper.ts';
 import { JSON_TOKEN, prepareJson } from './json.ts';
 
 type Limits = ReturnType<typeof decoderLimits>;
@@ -267,6 +268,7 @@ export function analyze({
         readings,
         signatures,
         notices,
+        targets: decode ? tamperTargets(bytes, value, content, locations) : [],
         verification,
         verdict,
         bytes,

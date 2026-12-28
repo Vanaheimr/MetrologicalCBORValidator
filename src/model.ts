@@ -71,6 +71,13 @@ export interface Notice {
     diagnostic: Diagnostic;
 }
 
+/** A byte the manipulation demo offers to change. */
+export interface TamperTarget {
+    kind: string;
+    name: Message;
+    offset: number;
+}
+
 export type Reading = {
     path: string;
     text: string;
@@ -105,6 +112,7 @@ export interface ValidationResult {
     readings: Reading[];
     signatures: Signature[];
     notices: Notice[];
+    targets: TamperTarget[];
     verification: VerificationInfo;
     verdict: Verdict;
     diag: string;

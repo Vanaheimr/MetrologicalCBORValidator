@@ -33,6 +33,7 @@ npm run verify
 | Limits and embedded documents | `src/limits.ts`, `src/content.ts` |
 | Measurements and COSE verification | `src/readings.ts`, `src/signatures.ts` |
 | Byte positions and linked selections | `src/offsets.ts`, `src/tree.ts`, `src/inspector.ts` |
+| Manipulation demo | `src/tamper.ts` (free of DOM), `src/demo.ts` |
 | Diagnostics and reports | `src/errors.ts`, `src/report.ts`, `schemas/validation-report-v1.schema.json` |
 
 Use strict, erasable TypeScript in `src/`, explicit `.ts` extensions for

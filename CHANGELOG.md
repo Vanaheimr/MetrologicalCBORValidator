@@ -30,6 +30,9 @@ release are listed by date.
   older messages can be checked after their certificate expired. The verdict
   names a chosen time, and reports record it as `document.certificateTime`.
 
+- A demo flips a single bit of a document and shows which check notices it.
+  The original can be restored at any time.
+
 ### Changed
 
 - **A signature that was not checked turns the verdict into a warning**, with
@@ -40,6 +43,7 @@ release are listed by date.
 
 ### Fixed
 
+- The byte range of a selected row in Structure is readable in dark mode.
 - One COSE_Sign message can hold 256 signatures, as documented. Before, the
   limit was 64, and a message above it was reported as an invalid signature.
   Exceeding the limit is now reported as a limit.

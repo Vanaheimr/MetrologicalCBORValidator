@@ -35,7 +35,26 @@ export function markRange(row: Element | null, range: ByteRange | undefined) {
     if (!row.matches('.key')) row.tabIndex = -1;
 }
 
-export function inspectBytes(bytes: Uint8Array, comparison: Comparison | null, diagnostics: Diagnostic[]) {
+let selected: number | null = null;
+
+/** The byte the user selected last, or null. */
+export const selectedByte = () => selected;
+
+export interface InspectOptions {
+    // Offer to change the selected byte.
+    editable?: boolean;
+    // The byte that was changed.
+    changed?: number | null;
+}
+
+export function inspectBytes(
+    bytes: Uint8Array,
+    comparison: Comparison | null,
+    diagnostics: Diagnostic[],
+    { editable = false, changed = null }: InspectOptions = {}
+) {
+    selected = null;
+    $('tamperByte').hidden = true;
     const tree = $('tree');
     const dump = $('hexOut');
     const endMarker = $('byteEnd');
@@ -142,6 +161,7 @@ export function inspectBytes(bytes: Uint8Array, comparison: Comparison | null, d
                 'aria-label'
             );
             if (bytes[i] !== deterministic[i]) button.classList.add('different');
+            if (i === changed) button.classList.add('byte-changed');
             if (problem) {
                 button.classList.add('byte-' + problem.severity);
                 button.title = problem.code;
@@ -165,7 +185,8 @@ export function inspectBytes(bytes: Uint8Array, comparison: Comparison | null, d
             tabRow = row.closest<HTMLElement>('summary, .leaf') ?? row;
             tabRow.tabIndex = 0;
         }
-        offset = index;
+        offset = selected = index;
+        $('tamperByte').hidden = !editable;
         drawPage(index - (index % PAGE));
         const range = row ? rangeFor(row) : { start: index, end: index + 1 };
         for (const cell of dump.querySelectorAll('button')) {
@@ -294,7 +315,8 @@ export function inspectBytes(bytes: Uint8Array, comparison: Comparison | null, d
     const first = dump.querySelector('button');
     if (first) first.tabIndex = 0;
     // Keep keyboard focus in the editor until the user explicitly follows a diagnostic.
-    if (!comparison && initial != null) {
+    if (changed !== null) selectByte(changed);
+    else if (!comparison && initial != null) {
         if (initial === bytes.length) showEnd();
         else selectByte(initial);
     }

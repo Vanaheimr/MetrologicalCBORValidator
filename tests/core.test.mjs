@@ -13,7 +13,8 @@ import {
 } from '../src/conversion.ts';
 import { rangeLabel, locateBytes, containsByte } from '../src/offsets.ts';
 import { inspectDocument, decoderLimits, checkOutput, LimitError } from '../src/limits.ts';
-import { validationReport, isVerified } from '../src/report.ts';
+import { validationReport, isVerified, signatureStatus } from '../src/report.ts';
+import { flipBit, outcome, snapshot } from '../src/tamper.ts';
 import { handleRequest } from '../src/worker.ts';
 import { preferredLanguage } from '../src/i18n.ts';
 import { explanation } from '../src/diagnostics-de.ts';
@@ -505,6 +506,73 @@ test('one message may use the whole signature budget and exceeding it is a limit
         over.diagnostics.map((d) => [d.source, d.code]),
         [['limit', 'ERR_PROCESSING_LIMIT']]
     );
+});
+
+test('the manipulation demo changes one content bit and names the check that noticed it', () => {
+    const run = (bytes, keyText) => handleRequest({ ...request, text: bytesToHex(bytes), keyText });
+    const tamper = (text, keyText, kind) => {
+        const original = run(hexToBytes(text), keyText);
+        const target = original.targets.find((each) => each.kind === kind);
+        const after = run(flipBit(original.bytes, target.offset), keyText);
+        return { original, target, after, ...outcome(snapshot(original), snapshot(after)) };
+    };
+    const kinds = (text) => run(hexToBytes(text), '').targets.map((target) => target.kind);
+    const examples = Object.fromEntries(buildExamples().decode.map((each) => [each.label.en ?? each.label, each]));
+
+    // The smallest step of a reading. Only a signature can tell.
+    const plain = tamper(examples['5.0 mA'].value, '', 'reading');
+    assert.deepEqual([plain.original.readings[0].text, plain.after.readings[0].text], ['5.0 mA', '5.1 mA']);
+    assert.equal(plain.noticed, false);
+    assert.match(plain.text.en, /no signature was confirmed before the change/);
+
+    const signed = examples['COSE with countersignature'];
+    const all = ['reading', 'payload', 'protected', 'unprotected', 'signature', 'countersignature'];
+    assert.deepEqual(kinds(signed.value), all);
+    const statuses = (kind) => {
+        const { after, noticed } = tamper(signed.value, signed.key, kind);
+        assert.equal(noticed, true);
+        return after.signatures.map(signatureStatus);
+    };
+    for (const kind of ['reading', 'payload', 'protected', 'signature'])
+        assert.deepEqual(statuses(kind), ['failed', 'failed'], kind);
+    assert.deepEqual(statuses('countersignature'), ['verified', 'failed']);
+    // The key identifier is not signed. Changing it only hides which key belongs to the message.
+    assert.deepEqual(statuses('unprotected'), ['unchecked', 'verified']);
+    assert.match(tamper(signed.value, signed.key, 'unprotected').text.en, /can no longer be checked/);
+    assert.equal(tamper(signed.value, '', 'reading').noticed, false);
+
+    // A parameter that nobody signed and nobody reads.
+    const nameless = CoseKey.fromPrivateScalar(meterKey().curve, new Uint8Array(32).fill(9), {
+        algorithm: CoseAlgorithms.ESP256,
+    });
+    const free = withHeader(CoseSign1.sign(new Uint8Array([0xa0]), nameless), 99, cbor.text('note'));
+    const unnoticed = tamper(bytesToHex(free.toBytes()), bytesToHex(nameless.publicKey().toBytes()), 'unprotected');
+    assert.equal(unnoticed.noticed, false);
+    assert.match(unnoticed.text.en, /do not cover this part/);
+
+    // COSE_Sign offers the first signature. Nested and detached messages work as well.
+    const several = bytesToHex(withTwoSigners(certificateExample()).toBytes());
+    assert.ok(kinds(several).includes('signature'));
+    assert.equal(tamper(several, '', 'signature').noticed, true);
+    assert.deepEqual(kinds(signedRecord).slice(0, 2), ['reading', 'payload']);
+    const detached = run(hexToBytes('D28443A10132A0F64100'), '').targets;
+    assert.deepEqual(
+        detached.map(({ kind, offset }) => [kind, offset]),
+        [
+            ['protected', 5],
+            ['signature', 9],
+        ]
+    );
+
+    // The break after a string in chunks is no content.
+    const [chunked] = run(hexToBytes('D28440A05F41A041A0FF4100'), '').targets.filter((t) => t.kind === 'payload');
+    assert.equal(chunked?.offset, 8);
+
+    // Other ways to notice a change.
+    const state = (kind, readable = true) => ({ kind, readable, readings: [], signatures: [] });
+    assert.match(outcome(state('ok'), state('error', false)).text.en, /can no longer be read/);
+    assert.match(outcome(state('ok'), state('warn')).text.en, /no longer follows the rules/);
+    assert.deepEqual(handleRequest({ ...request, mode: 'encode', text: '"5.0 mA"' }).targets, []);
 });
 
 test('the validation time is read as UTC and never guessed', () => {

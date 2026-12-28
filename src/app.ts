@@ -1,9 +1,12 @@
 import { bytesToHex } from '@vanaheimr/metrological-cbor';
 import { boundedKeyText, parseUtcTime, validateFileSize } from './conversion.ts';
 import { validationReport } from './report.ts';
-import type { Mode, ValidationRequest, ValidationResponse } from './model.ts';
+import type { Mode, TamperTarget, ValidationRequest, ValidationResponse } from './model.ts';
 import { errorMessage, failure, issue } from './errors.ts';
 import { buildExamples, type Examples } from './examples.ts';
+import { selectedByte } from './inspector.ts';
+import { flipBit, snapshot } from './tamper.ts';
+import { hideDemo, markStatus, renderTamper, renderTargets, type Tamper } from './demo.ts';
 import { setStatus, showResults, showFailure, showVerificationFields, download, outputs } from './results.ts';
 import { msg, LocalizedError, type Message } from './i18n.ts';
 import { initLanguage, setText } from './language.ts';
@@ -19,6 +22,10 @@ interface PageState {
     binary: Uint8Array | null;
     payload: Uint8Array | null;
     inputs: Record<Mode, string>;
+    // The change of the manipulation demo. The input then holds the changed document.
+    tamper: Tamper | null;
+    // The last decoded document, while its results are shown.
+    shown: Uint8Array | null;
 }
 
 const state: PageState = {
@@ -26,6 +33,8 @@ const state: PageState = {
     binary: null,
     payload: null,
     inputs: { decode: '', encode: '' },
+    tamper: null,
+    shown: null,
 };
 
 let examples: Examples = { decode: [], encode: [] };
@@ -96,6 +105,7 @@ let scriptUrl: string;
 
 function stopRun() {
     importId++;
+    state.shown = null;
     $('downloadCbor').hidden = $('exportReport').hidden = true;
     $('downloadCbor').onclick = $('exportReport').onclick = null;
     clearTimeout(debounce);
@@ -110,12 +120,19 @@ function failRun(message: Message, code = 'ERR_VALIDATION') {
     const result = failure(issue(code === 'ERR_PROCESSING_LIMIT' ? 'limit' : 'validator', code, message.en), message);
     showFailure(result);
     prepareReport(result);
+    updateDemo(result);
 }
 
 // Keep these fields visible and focused while they are being edited.
 const isVerificationField = (target: EventTarget | null) => target === $('verifyKey') || target === $('validationTime');
 
 function run() {
+    // Other keys, limits or times judge the original differently too.
+    if (state.tamper) state.tamper.before = null;
+    start();
+}
+
+function start() {
     stopRun();
     if (!isVerificationField(document.activeElement)) $('results').hidden = true;
     const text = $('input').value;
@@ -143,6 +160,7 @@ function run() {
     if (text.trim() === '') {
         setStatus('idle', msg('Waiting for input …', 'Warten auf Eingabe …'));
         $('results').hidden = true;
+        hideDemo();
         return;
     }
 
@@ -167,15 +185,25 @@ function run() {
     setStatus('idle', msg('Processing …', 'Prüfung läuft …'));
     $('cancelRun').hidden = false;
     try {
+        const tamper = state.mode === 'decode' ? state.tamper : null;
+        if (tamper) renderTamper(tamper, null, true);
         const job = new Worker(scriptUrl);
         worker = job;
         job.onmessage = ({ data }: MessageEvent<ValidationResponse>) => {
             if (worker !== job) return;
+            if (tamper && !tamper.before) {
+                // That was the original. Now check the changed document in the same way.
+                tamper.before = snapshot(data);
+                job.postMessage(request);
+                return;
+            }
             stopRun();
             try {
-                if ('error' in data) showFailure(data);
-                else showResults(data);
+                const options = { editable: state.mode === 'decode', changed: tamper?.offset ?? null };
+                if ('error' in data) showFailure(data, options);
+                else showResults(data, options);
                 prepareReport(data);
+                updateDemo(data);
             } catch (error) {
                 failRun(
                     msg(
@@ -206,7 +234,7 @@ function run() {
                 ),
             10_000
         );
-        job.postMessage({
+        const request = {
             mode: state.mode,
             text: binary ? '' : text,
             binary,
@@ -216,7 +244,8 @@ function run() {
             maxKiB,
             maxDepth: depth.valueAsNumber,
             detect: $('detectReadings').checked,
-        } satisfies ValidationRequest);
+        } satisfies ValidationRequest;
+        job.postMessage(tamper && !tamper.before ? { ...request, text: '', binary: tamper.original } : request);
     } catch (error) {
         failRun(
             msg(
@@ -241,6 +270,54 @@ function scheduleRun(event: Event) {
     setStatus('idle', msg('Waiting for changes …', 'Warten auf Änderungen …'));
     $('cancelRun').hidden = false;
     debounce = setTimeout(run, 160);
+}
+
+// The demo stays outside the results, so that the original can be restored
+// even if the changed document has none.
+function updateDemo(result: ValidationResponse) {
+    const tamper = state.mode === 'decode' ? state.tamper : null;
+    if (state.mode !== 'decode' || (!tamper && 'error' in result)) return hideDemo();
+    $('tamper').hidden = false;
+    if (tamper) {
+        markStatus();
+        // Neither file belongs to a document anybody issued.
+        $('downloadCbor').hidden = $('exportReport').hidden = true;
+        renderTamper(tamper, snapshot(result));
+    } else if (!('error' in result)) {
+        state.shown = result.bytes;
+        renderTargets(result.targets, change);
+        renderTamper(null);
+    }
+}
+
+function change({ name, offset }: Pick<TamperTarget, 'name' | 'offset'>) {
+    const previous = state.tamper;
+    const original = previous?.original ?? state.shown;
+    if (!original) return;
+    const changed = flipBit(original, offset);
+    state.tamper = {
+        name,
+        offset,
+        original,
+        changed,
+        text: previous?.text ?? state.inputs.decode,
+        binary: previous ? previous.binary : state.binary,
+        before: previous?.before ?? null,
+    };
+    if (state.tamper.binary) state.binary = changed;
+    $('input').value = bytesToHex(changed);
+    start();
+}
+
+function restoreOriginal() {
+    if (!state.tamper) return;
+    $('input').value = state.tamper.text;
+    state.binary = state.tamper.binary;
+    state.tamper = null;
+    // The button disappears. Keep the focus next to it.
+    $('tamper').querySelector('summary')?.focus();
+    renderTamper(null);
+    run();
 }
 
 function prepareReport(result: ValidationResponse) {
@@ -268,6 +345,8 @@ function resetPayload() {
 
 function resetImports() {
     resetPayload();
+    state.tamper = null;
+    hideDemo();
     state.binary = null;
     $('binaryFile').value = '';
     setText($('dropHint'), dropHint);
@@ -392,6 +471,7 @@ export function init(url: string) {
     $('cancelRun').addEventListener('click', () => {
         stopRun();
         $('results').hidden = true;
+        if (state.tamper) renderTamper(state.tamper);
         setStatus(
             'idle',
             msg(
@@ -405,6 +485,15 @@ export function init(url: string) {
             event.preventDefault();
             run();
         }
+    });
+
+    $('restoreOriginal').addEventListener('click', restoreOriginal);
+    $('tamperByte').addEventListener('click', () => {
+        const offset = selectedByte();
+        if (offset === null) return;
+        change({ name: msg('Selected byte', 'Ausgewähltes Byte'), offset });
+        // The comparison appears next to this button, and the results are drawn anew.
+        $('restoreOriginal').focus();
     });
 
     $('clearInput').addEventListener('click', () => {

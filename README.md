@@ -232,6 +232,23 @@ The schema accepts earlier version 1 reports without `diagnostics` or
 `document.certificateTime`. Current exports always include both. All objects have closed property sets.
 The schema and Ajv stay outside the three files deployed to the browser.
 
+## Trying a manipulation
+
+Open **Try a manipulation** below the status line to see what a signature is
+good for. Each button flips a single bit in the reading, the payload, a
+header, the signature or the countersignature. **Change one bit of this
+byte** under **CBOR bytes** does the same for any selected byte. The page
+then checks both documents with the same keys and shows what changed: the
+reading, the status of every signature and whether a check noticed it.
+
+Without a confirmed signature nobody notices a changed reading. With one,
+the signature check fails. A header that is not protected can often be
+changed unnoticed, because the signature does not cover it.
+
+Every change starts from the original, which **Restore the original** brings
+back. The status line marks a changed document, and the page offers neither
+its download nor its report.
+
 ## Processing limits
 
 Expand **Processing limits** to set the UTF-8 size of the pasted text

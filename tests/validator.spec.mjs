@@ -785,6 +785,109 @@ test.describe('CBOR → JSON', () => {
     });
 });
 
+test.describe('manipulation demo', () => {
+    const demo = (page) => page.locator('#tamper');
+    const effect = (page) => page.locator('#tamperResult');
+    const restore = (page) => page.getByRole('button', { name: 'Restore the original' });
+
+    test('changes one bit, compares the checks and restores the original', async ({ page }) => {
+        await expect(demo(page)).toBeHidden();
+        await page.getByRole('button', { name: 'COSE with countersignature' }).click();
+        await expect(status(page)).toContainText('2 signatures verified');
+        const original = await input(page).inputValue();
+        await demo(page).locator('summary').click();
+
+        const reading = demo(page).getByRole('button', { name: 'Reading' });
+        // Safari does not focus a button on a click, so use the keyboard.
+        await reading.press('Enter');
+        await expect(effect(page)).toContainText('Noticed: a signature no longer matches the document.');
+        await expect(effect(page)).toContainText('(1234.567 ±12.3) kWh');
+        await expect(effect(page)).toContainText('(1234.566 ±12.3) kWh');
+        await expect(effect(page).getByText('failed')).toHaveCount(2);
+        await expect(reading).toBeFocused();
+        await expect(status(page)).toHaveClass(/\berror\b/);
+        await expect(status(page)).toContainText('changed for the demo');
+        await expect(page.locator('#hexOut .byte-changed.selected')).toHaveCount(1);
+        // Neither the changed document nor its report should be taken for a real one.
+        await expect(page.locator('#downloadCbor')).toBeHidden();
+        await expect(page.locator('#exportReport')).toBeHidden();
+        const changed = await input(page).inputValue();
+        expect([...changed].filter((digit, i) => digit !== original[i].toUpperCase())).toHaveLength(1);
+
+        // Each change starts from the original.
+        await demo(page).getByRole('button', { name: 'Countersignature' }).click();
+        await expect(effect(page)).not.toContainText('1234.566');
+        await expect(effect(page).getByText('failed')).toHaveCount(1);
+
+        // Without keys the original is judged again, and nobody notices anything.
+        await verifyKey(page).fill('');
+        await expect(effect(page)).toContainText('Not noticed: no signature was confirmed before the change');
+        await page.locator('#language').selectOption('de');
+        await expect(effect(page)).toContainText('Nicht bemerkt: Vor der Änderung war keine Signatur bestätigt.');
+        await expect(status(page)).toContainText('für die Demo verändert');
+        await page.locator('#language').selectOption('en');
+
+        await restore(page).click();
+        await expect(input(page)).toHaveValue(original);
+        await expect(restore(page)).toBeHidden();
+        await expect(effect(page)).toBeEmpty();
+        await expect(demo(page).locator('summary')).toBeFocused();
+        await expect(status(page)).not.toContainText('changed for the demo');
+        await expect(page.locator('#downloadCbor')).toBeVisible();
+    });
+
+    test('changes any selected byte, even if the document can no longer be read', async ({ page }) => {
+        const button = page.getByRole('button', { name: 'Change one bit of this byte' });
+        const text = 'd9 ac dc 83 c4 82 20 18 32 04 22';
+        await input(page).fill(text);
+        await expect(status(page)).toHaveClass(/\bok\b/);
+        await expect(button).toBeHidden();
+        await page.locator('#hexOut [data-byte="3"]').click();
+        await button.click();
+        await expect(effect(page)).toContainText('Noticed: the document can no longer be read.');
+        await expect(effect(page)).toContainText('0x83');
+        await expect(effect(page)).toContainText('0x82');
+        await expect(status(page)).toHaveClass(/\berror\b/);
+        await expect(restore(page)).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(input(page)).toHaveValue(text);
+        await expect(status(page)).toHaveClass(/\bok\b/);
+
+        // Editing the changed document makes it an ordinary input.
+        await demo(page).getByRole('button', { name: 'Reading' }).click();
+        await expect(effect(page)).toContainText('5.1 mA');
+        await input(page).fill(README.kilowattHour);
+        await expect(status(page)).toHaveClass(/\bok\b/);
+        await expect(status(page)).not.toContainText('changed for the demo');
+        await expect(restore(page)).toBeHidden();
+
+        await page.locator('#modeEncode').click();
+        await input(page).fill('"5.0 mA"');
+        await expect(status(page)).toHaveClass(/\bok\b/);
+        await expect(demo(page)).toBeHidden();
+        await page.locator('#hexOut [data-byte="3"]').click();
+        await expect(button).toBeHidden();
+    });
+
+    test('keeps an imported file and stays accessible', async ({ page }) => {
+        await page.emulateMedia({ colorScheme: 'dark' });
+        const bytes = Buffer.from(README.fiveMilliampere, 'hex');
+        await page
+            .locator('#binaryFile')
+            .setInputFiles({ name: 'reading.cbor', mimeType: 'application/cbor', buffer: bytes });
+        await expect(status(page)).toContainText('(file)');
+        await demo(page).locator('summary').click();
+        await demo(page).getByRole('button', { name: 'Reading' }).click();
+        await expect(effect(page)).toContainText('5.1 mA');
+        const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+        expect(violations.map((violation) => violation.id)).toEqual([]);
+        await restore(page).click();
+        await expect(status(page)).toContainText('11 bytes (file)');
+        const saved = await download(page, 'downloadCbor');
+        expect(Buffer.from(saved.data).equals(bytes)).toBe(true);
+    });
+});
+
 test.describe('processing limits', () => {
     test('counts UTF-8 bytes, accepts the exact limit and recovers after a change', async ({ page }) => {
         await page.locator('#modeEncode').click();
