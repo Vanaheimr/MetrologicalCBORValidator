@@ -142,8 +142,10 @@ Besides plain hexadecimal and Base64, the CBOR input reads
 The status line names the format it recognized. The addresses and the text
 column of a hexdump have to match its bytes. Otherwise the page refuses it and
 does not guess. It also refuses dumps that leave out repeated rows (`*`) and
-those that show words of several bytes, such as `hexdump` without `-C`,
-because their byte order depends on the computer.
+those that show words of several bytes, such as `hexdump` without `-C` or
+`xxd -e`, because their byte order depends on the computer. Only `xxd -e -g 2`
+can go unnoticed: without printable characters its output is the same as an
+ordinary dump of other bytes.
 
 ### Private keys
 

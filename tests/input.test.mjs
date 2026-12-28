@@ -62,6 +62,11 @@ test('hexdumps of the usual tools are read', () => {
             '           Pfad: C:\\x.bin\n\n           00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F\n\n00000000   82 D9 AC DC 83 C4 82 20 18 32 04 22 67 41 42 20  Ù¬ÜÄ .2."gAB \n00000010   43 3A 7C 44                                      C:|D            ',
         ],
         ['a part of a file', '00000100: 82d9 acdc\n00000104: 83c4 8220', '82D9ACDC83C48220'],
+        // Alone, a byte has no order, and two spaces are no indentation.
+        ['xxd -e, one byte', '00000000:       54                             T', '54'],
+        ['two spaces', '0000:  6162 63  abc', '616263'],
+        ['blocks of eight', '0000: 61 62 63 64 65 66 67 68  69 6a  abcdefghij', '6162636465666768696A'],
+        ['spaces in the text', '00000000: 2061 2020 6220                            a  b ', '206120206220'],
         // The text column may look like bytes.
         ['text like bytes', '00000000: 6162                                     ab', '6162'],
         ['text like bytes, last row', '0000: 3132 3334  1234\n0004: 3536       56', '313233343536'],
@@ -78,6 +83,15 @@ test('a hexdump that cannot be read for sure is refused with the reason', () => 
         ['0000000 83dcacd9 182082c4 00220432\n0000013\n', /words of several bytes/],
         ['00000000: 83dcacd9 182082c4   220432  ...... .2."', /words of several bytes/],
         ['00000000: 11011001 10101100  ..', /words of several bytes/],
+        // xxd -e with fewer bytes than a word, and in words of two bytes.
+        ['00000000:   3720be                             . 7', /words of several bytes/],
+        ['00000000:     0201                             ..', /words of several bytes/],
+        ['00000000: 0201   03                                ...', /do not match the bytes/],
+        ['00000000: 4101                                     .A', /do not match the bytes/],
+        // The text column looks like bytes too.
+        ['00000000: 3464 3633 3866 6336                      d436f86c', /do not match the bytes/],
+        // xxd -e -c 3 separates reversed bytes unevenly.
+        ['00000000: 4d  20 20 M\n00000003:     8f  .', /do not match the bytes/],
         ['00000000  00 00 00 00  |....|\n*\n00000010', /leaves out repeated rows/],
     ])
         assert.throws(
@@ -99,6 +113,8 @@ test('plain hexadecimal in groups and lines is not taken for a hexdump', () => {
         '2ba4 f6fb 5500 f000\n7e59 04ec 5400 40cf',
         'D9:AC:DC:83',
         '00 01 02 03\n0000 0004',
+        // 036 would be the octal number of the bytes in front.
+        `0000 ${'008e '.repeat(15)}\n0036 cd`,
         'D9AC: DC83',
     ])
         assert.deepEqual(read(text), [text.replace(/[\s:]/g, '').toUpperCase(), 'hex'], text);
