@@ -15,8 +15,9 @@ release are therefore listed by date.
 
 - The validator and the Rust second opinion refuse certificates with
   nonzero unused bits or trailing zero bits in keyUsage. The TypeScript
-  build uses a private COSE.TS package from 53d8c9d until the npm
-  release includes both fixes. See [the package notes](vendor/README.md).
+  build now uses the published npm releases `@vanaheimr/cose` 0.21.0 and
+  `@vanaheimr/metrological-cbor` 0.16.0 directly, replacing the temporary
+  vendored tarball.
 
 ## [1.0.0] - not released yet
 
