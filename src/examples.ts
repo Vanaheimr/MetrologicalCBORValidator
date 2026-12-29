@@ -3,6 +3,7 @@ import { utf8 } from './conversion.ts';
 import type { Mode } from './model.ts';
 import {
     bytesToHex,
+    encode as encodeCbor,
     hexToBytes,
     jsonToMcbor,
     metrologicalValue,
@@ -16,6 +17,8 @@ import {
 } from '@vanaheimr/metrological-cbor';
 import {
     CoseSign1,
+    CoseMac0,
+    CoseEncrypt0,
     CoseKey,
     CoseCurves,
     CoseAlgorithms,
@@ -73,6 +76,11 @@ const EXAMPLE_CERTIFICATE_SCALAR = '3A0A66762E04F634D22185B56C4B361A7ED242693EAB
 
 // A third, for the party that countersigns what the meter signed.
 const EXAMPLE_COUNTERSIGNER_SCALAR = 'D7BDB783D0117FF5B3ECAC879989059B23C54B010E8388C9987484F56C3B7323';
+
+// Published symmetric test keys and IV for the MAC and encryption examples only.
+const EXAMPLE_MAC_KEY = '403697DE87AF64611C1D32A05CABAC4C65E182699B03953D3E1C8D5E4A2F9B10';
+const EXAMPLE_ENCRYPT_KEY = '849B57219DAE48DE646D07DBB533566E';
+const EXAMPLE_ENCRYPT_IV = '02D1F7E6F26C43D4868D87CE';
 
 const EXAMPLE_CERTIFICATE =
     '308201B83082015DA00302010202012A300A06082A8648CE3D0403023034311D301B060355040A0C144578616D706C65' +
@@ -192,6 +200,31 @@ export function buildExamples(): Examples {
             const headers = CoseHeaders.create(CoseAlgorithms.ESP256).set(label(HeaderLabel.x5Chain), chain.toCbor());
             const signed = CoseSign1.signWithHeaders(sessionBytes(), key, headers, null);
             return { value: bytesToHex(signed.toBytes()) };
+        }),
+        // A message authenticated with a symmetric MAC key (COSE_Mac0).
+        lazyDecodeExample(msg('COSE MAC', 'COSE-MAC'), () => {
+            const key = CoseKey.fromSymmetricKey(hexToBytes(EXAMPLE_MAC_KEY), {
+                algorithm: CoseAlgorithms.HMAC256_256,
+                keyIdentifier: utf8('meter-0042-mac'),
+            });
+            const mac = CoseMac0.create(sessionBytes(), key);
+            return {
+                value: bytesToHex(encodeCbor(mac.toCbor())),
+                key: bytesToHex(key.toBytes()),
+            };
+        }),
+        // An encrypted message (COSE_Encrypt0): the key is placed into the key
+        // field, while decryption stays opt-in via the checkbox.
+        lazyDecodeExample(msg('COSE encrypted', 'COSE verschlüsselt'), () => {
+            const key = CoseKey.fromSymmetricKey(hexToBytes(EXAMPLE_ENCRYPT_KEY), {
+                algorithm: CoseAlgorithms.A128GCM,
+                keyIdentifier: utf8('meter-0042-enc'),
+            });
+            const encrypted = CoseEncrypt0.encrypt(sessionBytes(), key, { iv: hexToBytes(EXAMPLE_ENCRYPT_IV) });
+            return {
+                value: bytesToHex(encodeCbor(encrypted.toCbor())),
+                key: bytesToHex(key.toBytes()),
+            };
         }),
         {
             label: msg('Signed transaction', 'Signierte Transaktion'),

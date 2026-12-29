@@ -879,6 +879,31 @@ test.describe('CBOR → JSON', () => {
         await expect(page.locator('#notices')).toBeHidden();
     });
 
+    test('provides clickable COSE_Mac0 and COSE_Encrypt0 examples in English and German', async ({ page }) => {
+        await page.getByRole('button', { name: 'COSE MAC' }).click();
+        await expect(status(page)).toHaveClass(/\bok\b/);
+        await expect(status(page)).toContainText('1 MAC verified');
+        await expect(readingTexts(page)).toHaveCount(4);
+
+        await page.getByRole('button', { name: 'COSE encrypted' }).click();
+        await expect(status(page)).toHaveClass(/\bwarn\b/);
+        await expect(page.locator('#decryptOption')).toBeVisible();
+        await expect(page.locator('#decryptEncrypted')).not.toBeChecked();
+        await expect(page.locator('#readingsPanel')).toBeHidden();
+
+        await page.locator('#decryptEncrypted').check();
+        await expect(status(page)).toHaveClass(/\bok\b/);
+        await expect(status(page)).toContainText('1 decrypted');
+        await expect(readingTexts(page)).toHaveCount(4);
+
+        await page.locator('#language').selectOption('de');
+        await expect(page.getByRole('button', { name: 'COSE-MAC' })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'COSE verschlüsselt' })).toBeVisible();
+        await page.getByRole('button', { name: 'COSE-MAC' }).click();
+        await expect(status(page)).toHaveClass(/\bok\b/);
+        await expect(page.locator('#decryptEncrypted')).not.toBeChecked();
+    });
+
     test('says which text in the key field is not a key', async ({ page }) => {
         await page.getByRole('button', { name: 'COSE-signed record' }).click();
         await verifyKey(page).fill('A101FF');

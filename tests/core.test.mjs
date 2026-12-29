@@ -1326,12 +1326,14 @@ test('examples sign lazily on first access and cache the generated values', () =
     const sign = mock.method(CoseSign1, 'sign');
     const signWithHeaders = mock.method(CoseSign1, 'signWithHeaders');
     const countersign = mock.method(CoseSign1.prototype, 'addCountersignature');
+    const macCreate = mock.method(CoseMac0, 'create');
+    const encrypt = mock.method(CoseEncrypt0, 'encrypt');
     try {
         const examples = buildExamples();
         const byLabel = Object.fromEntries(examples.decode.map((entry) => [entry.label.en ?? entry.label, entry]));
 
-        // Building the list and inspecting labels or unsigned examples does not sign.
-        assert.equal(examples.decode.length, 7);
+        // Building the list and inspecting labels or unsigned examples does not sign, MAC or encrypt.
+        assert.equal(examples.decode.length, 9);
         assert.equal(examples.encode.length, 3);
         assert.equal(byLabel['5.0 mA'].key, '');
         assert.equal(byLabel['(230.00 ±0.12) V'].key, '');
@@ -1344,6 +1346,8 @@ test('examples sign lazily on first access and cache the generated values', () =
         assert.equal(sign.mock.callCount(), 0);
         assert.equal(signWithHeaders.mock.callCount(), 0);
         assert.equal(countersign.mock.callCount(), 0);
+        assert.equal(macCreate.mock.callCount(), 0);
+        assert.equal(encrypt.mock.callCount(), 0);
 
         // Accessing the signed example signs once and memoizes both value and key.
         const signed = byLabel['COSE-signed record'];
@@ -1371,9 +1375,37 @@ test('examples sign lazily on first access and cache the generated values', () =
         assert.equal(cert.value, certValue);
         assert.equal(cert.key, '');
         assert.equal(signWithHeaders.mock.callCount(), beforeCert + 1);
+        assert.equal(macCreate.mock.callCount(), 0);
+        assert.equal(encrypt.mock.callCount(), 0);
+
+        // The COSE_Mac0 example is built lazily, memoized, deterministic and verifies cleanly.
+        const mac = byLabel['COSE MAC'];
+        const macValue = mac.value;
+        assert.equal(mac.value, macValue);
+        assert.equal(macCreate.mock.callCount(), 1);
+        assert.equal(encrypt.mock.callCount(), 0);
+        const macResult = handleRequest({ ...request, text: macValue, keyText: mac.key });
+        assert.equal(macResult.verdict.kind, 'ok');
+        assert.equal(macResult.comparison.identical, true);
+        assert.equal(macResult.readings.length, 4);
+
+        // The COSE_Encrypt0 example is built lazily, memoized, deterministic and decrypts on opt-in.
+        const enc = byLabel['COSE encrypted'];
+        const encValue = enc.value;
+        assert.equal(enc.value, encValue);
+        assert.equal(encrypt.mock.callCount(), 1);
+        const locked = handleRequest({ ...request, text: encValue, keyText: enc.key });
+        assert.equal(locked.verdict.kind, 'warn');
+        assert.equal(locked.comparison.identical, true);
+        assert.equal(locked.readings.length, 0);
+        const unlocked = handleRequest({ ...request, text: encValue, keyText: enc.key, decrypt: true });
+        assert.equal(unlocked.verdict.kind, 'ok');
+        assert.equal(unlocked.readings.length, 4);
     } finally {
         sign.mock.restore();
         signWithHeaders.mock.restore();
         countersign.mock.restore();
+        macCreate.mock.restore();
+        encrypt.mock.restore();
     }
 });

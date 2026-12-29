@@ -79,8 +79,19 @@ test('both libraries agree on every example', () => {
             result.rows.every((row) => row.agree),
             name
         );
-        // A certificate without a trust anchor is a warning of the validator, not a green light.
-        assert.equal(result.kind, name === 'COSE with certificate' ? 'warn' : 'ok', name);
+        // A certificate without a trust anchor and an encrypted message with
+        // decryption off are warnings of the validator, not green lights.
+        const expected = name === 'COSE with certificate' || name === 'COSE encrypted' ? 'warn' : 'ok';
+        assert.equal(result.kind, expected, name);
+
+        if (name === 'COSE encrypted') {
+            const decrypted = ask(value, { keyText: key ?? '', decrypt: true });
+            assert.ok(
+                decrypted.rows.every((row) => row.agree),
+                `${name} (decrypted)`
+            );
+            assert.equal(decrypted.kind, 'ok', `${name} (decrypted)`);
+        }
     }
 });
 

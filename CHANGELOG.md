@@ -32,7 +32,8 @@ The entries compare with the state of 2026-12-22.
   private recipient keys (including detached payloads and `external_aad`), and
   `COSE_Encrypt0` and `COSE_Encrypt` messages can optionally be decrypted in the
   browser and their decrypted CBOR inspected recursively. Arrays that look like
-  a COSE message without its tag get the warning `WARN_COSE_UNTAGGED`.
+  a COSE message without its tag get the warning `WARN_COSE_UNTAGGED`. Built-in
+  examples include `COSE_Mac0` and `COSE_Encrypt0` records.
 - Full and abbreviated countersignatures (RFC 9338 labels 11 & 12 and RFC 8152
   labels 7 & 9) are verified on `COSE_Sign1`, `COSE_Sign`, individual
   `COSE_Signature` items, nested countersignatures, `COSE_Mac0`, `COSE_Mac`,
