@@ -34,7 +34,7 @@ npm run verify
 | Decoding, encoding and verdicts | `src/validation.ts`, `src/conversion.ts`, `src/json.ts` |
 | Pasted hexdumps, external data and private keys | `src/hexdump.ts`, `src/aad-field.ts`, `src/private-keys.ts` |
 | Limits and embedded documents | `src/limits.ts`, `src/content.ts` |
-| Measurements and COSE verification | `src/readings.ts`, `src/signatures.ts`, `src/cose-countersign.ts` |
+| Measurements and COSE verification | `src/readings.ts`, `src/signatures.ts`, `src/cose-countersign.ts`, `src/certificates.ts` |
 | Byte positions and linked selections | `src/offsets.ts`, `src/tree.ts`, `src/inspector.ts` |
 | Charging session | `src/session.ts` (free of DOM) |
 | Manipulation demo | `src/tamper.ts` (free of DOM), `src/demo.ts` |

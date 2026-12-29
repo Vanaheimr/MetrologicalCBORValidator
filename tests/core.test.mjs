@@ -57,6 +57,7 @@ import {
     verifyCountersignatureWithChain,
     verifyFullCountersignature,
 } from '../src/cose-countersign.ts';
+import { certificateToPem, describeCertificate } from '../src/certificates.ts';
 
 const request = {
     mode: 'decode',
@@ -804,6 +805,87 @@ test('countersignature helpers reject missing algorithms, critical headers, deta
     assert.equal(verifyCountersignatureWithChain(badThumbCs, [anchor], {}, okVerify).verified, false);
 });
 
+test('certificate inspector extracts X.509 details without leaking them into reports', () => {
+    const example = certificateExample();
+    const cert = example.certificateChain.endEntity;
+    const info = describeCertificate(cert, new Date(Date.UTC(2030, 0, 1)));
+    assert.equal(info.version, 3);
+    assert.equal(info.serialHex, '2A');
+    assert.match(info.subject, /CN=meter-0042/);
+    assert.equal(info.subject, info.issuer);
+    assert.equal(info.selfIssued, true);
+    assert.equal(info.isCa, false);
+    assert.equal(info.validAtCheck, true);
+    assert.equal(info.publicKey, 'P-256');
+    assert.equal(info.signatureAlgorithm, 'ES256');
+    assert.match(info.fingerprintSha256, /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/);
+    assert.deepEqual(info.keyUsage, ['digitalSignature']);
+    assert.equal(info.pem, certificatePem(example));
+    assert.equal(describeCertificate(cert, new Date(Date.UTC(2040, 0, 1))).validAtCheck, false);
+
+    // Covers formatting of SANs, EKU, policies, RSA-PSS, negative serial, IPv4/IPv6 and PEM padding.
+    const synthetic = {
+        version: 3,
+        serialNumber: -255n,
+        subject: { toString: () => 'CN=test', equivalentTo: () => false },
+        issuer: { toString: () => 'CN=ca' },
+        notBefore: new Date(Date.UTC(2026, 0, 1)),
+        notAfter: new Date(Date.UTC(2030, 0, 1)),
+        isValidAt: () => ({ verified: true }),
+        signatureAlgorithm: { name: 'PS256' },
+        publicKey: { curve: null, n: new Uint8Array(256), algorithm: null, keyType: 3 },
+        restrictedToRsassaPss: true,
+        thumbprint: () => new Uint8Array(32).fill(0xab),
+        isCertificateAuthority: true,
+        basicConstraints: { certificateAuthority: true, pathLength: 1 },
+        keyUsage: [true, false, false, false, false, true],
+        extendedKeyUsage: ['1.3.6.1.5.5.7.3.8', '1.2.3.4'],
+        subjectAltNames: [
+            { kind: 'dns', value: 'meter.example' },
+            { kind: 'email', value: 'ops@example.org' },
+            { kind: 'uri', value: 'https://meter.example' },
+            { kind: 'ip', value: new Uint8Array([192, 0, 2, 1]) },
+            { kind: 'ip', value: new Uint8Array(16).fill(1) },
+            { kind: 'ip', value: new Uint8Array([1, 2]) },
+            { kind: 'directory', value: { toString: () => 'O=Test' } },
+        ],
+        certificatePolicies: ['2.999.1'],
+        criticalExtensions: ['2.5.29.15', '1.2.3.99'],
+        encoded: new Uint8Array([0x30, 0x01]),
+    };
+    const ext = describeCertificate(synthetic, new Date(Date.UTC(2027, 0, 1)));
+    assert.equal(ext.serialHex, '-FF');
+    assert.equal(ext.publicKey, 'RSA 2048-bit (RSASSA-PSS)');
+    assert.equal(ext.pathLength, 1);
+    assert.deepEqual(ext.extendedKeyUsage, ['timeStamping (1.3.6.1.5.5.7.3.8)', '1.2.3.4']);
+    assert.deepEqual(ext.subjectAltNames, [
+        'DNS:meter.example',
+        'email:ops@example.org',
+        'URI:https://meter.example',
+        'IP:192.0.2.1',
+        'IP:101:101:101:101:101:101:101:101',
+        'IP:0102',
+        'DirName:O=Test',
+    ]);
+    assert.deepEqual(ext.criticalExtensions, ['keyUsage (2.5.29.15)', '1.2.3.99']);
+    assert.match(certificateToPem(new Uint8Array([1, 2, 3, 4])), /^-----BEGIN CERTIFICATE-----/);
+
+    // Worker attaches certificates for the UI while keeping JSON reports free of raw PEMs.
+    const result = handleRequest({
+        ...request,
+        text: bytesToHex(example.toBytes()),
+        validationTime: Date.UTC(2030, 0, 1),
+    });
+    assert.equal(result.signatures[0].certificates.length, 1);
+    const report = validationReport(
+        { mode: 'decode', version: '1.0.0', codec: '0.15.0', cose: '0.20.0', detachedBytes: null },
+        result
+    );
+    assertCurrentReport(report);
+    assert.equal('certificates' in report.document.signatures[0], false);
+    assert.equal(JSON.stringify(report).includes('BEGIN CERTIFICATE'), false);
+});
+
 test('one message may use the whole signature budget and exceeding it is a limit, not a bad signature', () => {
     const single = CoseSign.sign(new Uint8Array([0xa0]), secondSigner);
     const repeated = (count) =>
@@ -1238,4 +1320,60 @@ test('signature trust and error reports are explicit and JSON serializable', () 
     assert.equal(report.diagnostics[0].byteOffset, 2);
     assert.equal(report.diagnostics[0].code, 'ERR_CBOR_TRAILING_DATA');
     assert.equal('bytes' in report, false);
+});
+
+test('examples sign lazily on first access and cache the generated values', () => {
+    const sign = mock.method(CoseSign1, 'sign');
+    const signWithHeaders = mock.method(CoseSign1, 'signWithHeaders');
+    const countersign = mock.method(CoseSign1.prototype, 'addCountersignature');
+    try {
+        const examples = buildExamples();
+        const byLabel = Object.fromEntries(examples.decode.map((entry) => [entry.label.en ?? entry.label, entry]));
+
+        // Building the list and inspecting labels or unsigned examples does not sign.
+        assert.equal(examples.decode.length, 7);
+        assert.equal(examples.encode.length, 3);
+        assert.equal(byLabel['5.0 mA'].key, '');
+        assert.equal(byLabel['(230.00 ±0.12) V'].key, '');
+        assert.equal(byLabel['Charging session'].key, '');
+        assert.equal(byLabel['Signed transaction'].value.length > 0, true);
+        assert.equal(
+            examples.encode.every((entry) => entry.key === undefined),
+            true
+        );
+        assert.equal(sign.mock.callCount(), 0);
+        assert.equal(signWithHeaders.mock.callCount(), 0);
+        assert.equal(countersign.mock.callCount(), 0);
+
+        // Accessing the signed example signs once and memoizes both value and key.
+        const signed = byLabel['COSE-signed record'];
+        const firstValue = signed.value;
+        const firstKey = signed.key;
+        assert.equal(signed.value, firstValue);
+        assert.equal(signed.key, firstKey);
+        assert.equal(sign.mock.callCount(), 1);
+        assert.equal(countersign.mock.callCount(), 0);
+        assert.equal(handleRequest({ ...request, text: firstValue, keyText: firstKey }).verdict.kind, 'ok');
+
+        // The countersigned example reuses the signed session without re-signing it.
+        const beforeCert = signWithHeaders.mock.callCount();
+        const cs = byLabel['COSE with countersignature'];
+        const csValue = cs.value;
+        assert.equal(cs.value, csValue);
+        assert.equal(sign.mock.callCount(), 1);
+        assert.equal(countersign.mock.callCount(), 1);
+        assert.equal(signWithHeaders.mock.callCount(), beforeCert);
+        assert.equal(handleRequest({ ...request, text: csValue, keyText: cs.key }).verdict.kind, 'ok');
+
+        // The certificate example signs lazily on its own and leaves the key field empty.
+        const cert = byLabel['COSE with certificate'];
+        const certValue = cert.value;
+        assert.equal(cert.value, certValue);
+        assert.equal(cert.key, '');
+        assert.equal(signWithHeaders.mock.callCount(), beforeCert + 1);
+    } finally {
+        sign.mock.restore();
+        signWithHeaders.mock.restore();
+        countersign.mock.restore();
+    }
 });

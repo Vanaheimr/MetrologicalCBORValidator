@@ -1047,6 +1047,109 @@ textarea#verifyKey::placeholder {
     word-break: break-word;
 }
 
+.cert-inspector {
+    margin-top: 8px;
+    border-top: 1px solid var(--border-soft);
+    padding-top: 6px;
+}
+
+.cert-inspector > summary {
+    cursor: pointer;
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--accent);
+    user-select: none;
+}
+
+.cert-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.cert-chain-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.cert-card {
+    background: var(--panel-inset);
+    border: 1px solid var(--border-soft);
+    border-radius: 6px;
+    padding: 8px 10px;
+}
+
+.cert-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px 10px;
+    margin-bottom: 6px;
+}
+
+.cert-badges,
+.cert-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.cert-badge {
+    display: inline-block;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 0.74rem;
+    font-weight: 600;
+}
+
+.cert-role {
+    background: var(--accent-soft);
+    color: var(--accent);
+}
+
+.cert-valid {
+    background: var(--ok-bg);
+    color: var(--ok-fg);
+}
+
+.cert-invalid {
+    background: var(--error-bg);
+    color: var(--error-fg);
+}
+
+.cert-fields {
+    display: grid;
+    grid-template-columns: minmax(110px, max-content) minmax(0, 1fr);
+    gap: 3px 12px;
+    margin: 0;
+    font-size: 0.8rem;
+    line-height: 1.4;
+}
+
+.cert-fields dt {
+    color: var(--muted);
+    font-weight: 600;
+}
+
+.cert-fields dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 500px) {
+    .cert-fields {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 1px;
+    }
+    .cert-fields dt {
+        margin-top: 4px;
+    }
+}
+
 .sig-icon {
     font-weight: 700;
     flex: 0 0 auto;

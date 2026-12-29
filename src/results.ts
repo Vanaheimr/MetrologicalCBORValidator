@@ -1,4 +1,5 @@
 import type {
+    CertificateInfo,
     Check,
     Diagnostic,
     Notice,
@@ -13,7 +14,7 @@ import { bytesToHex } from '@vanaheimr/metrological-cbor';
 import { isFailed, isVerified, signatureSummary } from './report.ts';
 import { renderTree } from './tree.ts';
 import { inspectBytes, type InspectOptions } from './inspector.ts';
-import { msg, signatureCount } from './i18n.ts';
+import { msg, signatureCount, type Message } from './i18n.ts';
 import { explanation } from './diagnostics-de.ts';
 import { setText } from './language.ts';
 import { $, h, setStatus } from './dom.ts';
@@ -132,6 +133,110 @@ function renderNotices(notices: Notice[], jump: Jump) {
     );
 }
 
+function certField(label: Message, value: string | Message, mono = false) {
+    return [h('dt', null, label), h('dd', mono ? 'mono' : null, value)];
+}
+
+function renderCertificates(certificates: CertificateInfo[] | undefined) {
+    if (!certificates?.length) return null;
+    const multiple = certificates.length > 1;
+    const summary = h(
+        'summary',
+        null,
+        multiple
+            ? msg(
+                  `Inspect certificate chain (${certificates.length})`,
+                  `Zertifikatskette untersuchen (${certificates.length})`
+              )
+            : msg('Inspect certificate (1)', 'Zertifikat untersuchen (1)')
+    );
+    const list = h('div', 'cert-list');
+    if (multiple) {
+        const saveChain = h('button', 'action', msg('Download chain (PEM)', 'Kette herunterladen (PEM)'));
+        saveChain.type = 'button';
+        saveChain.onclick = () =>
+            download('certificate-chain.pem', certificates.map((c) => c.pem).join(''), 'application/x-pem-file');
+        list.append(h('div', 'cert-chain-actions', saveChain));
+    }
+    certificates.forEach((cert, index) => {
+        const role =
+            index === 0
+                ? msg('End-entity', 'Endzertifikat')
+                : index === certificates.length - 1 && cert.selfIssued
+                  ? msg('Root CA', 'Wurzel-CA')
+                  : msg(`Intermediate CA #${index}`, `Zwischen-CA #${index}`);
+        const copyFp = h('button', 'action', msg('Copy SHA-256', 'SHA-256 kopieren'));
+        copyFp.type = 'button';
+        copyFp.onclick = async () => {
+            try {
+                await navigator.clipboard.writeText(cert.fingerprintSha256);
+                setText(copyFp, msg('Copied ✓', 'Kopiert ✓'));
+                setTimeout(() => setText(copyFp, msg('Copy SHA-256', 'SHA-256 kopieren')), 1200);
+            } catch {
+                /* clipboard unavailable — ignore */
+            }
+        };
+        const savePem = h('button', 'action', msg('Download PEM', 'PEM herunterladen'));
+        savePem.type = 'button';
+        savePem.onclick = () => download(`certificate-${index + 1}.pem`, cert.pem, 'application/x-pem-file');
+
+        const constraints = cert.isCa
+            ? msg(
+                  `CA: yes${cert.pathLength !== null ? `, max path length ${cert.pathLength}` : ''}`,
+                  `CA: ja${cert.pathLength !== null ? `, max. Pfadlänge ${cert.pathLength}` : ''}`
+              )
+            : msg('CA: no', 'CA: nein');
+
+        const fields = h(
+            'dl',
+            'cert-fields',
+            ...certField(msg('Subject', 'Inhaber'), cert.subject),
+            ...certField(msg('Issuer', 'Aussteller'), cert.issuer),
+            ...certField(msg('Validity (UTC)', 'Gültigkeit (UTC)'), `${cert.notBefore} – ${cert.notAfter}`, true),
+            ...certField(msg('Public key', 'Öffentlicher Schlüssel'), cert.publicKey),
+            ...certField(msg('Signature algorithm', 'Signaturalgorithmus'), cert.signatureAlgorithm),
+            ...certField(msg('Serial number', 'Seriennummer'), `${cert.serialHex} (X.509 v${cert.version})`, true),
+            ...certField(msg('SHA-256 fingerprint', 'SHA-256-Fingerabdruck'), cert.fingerprintSha256, true),
+            ...certField(msg('Basic constraints', 'Basiseinschränkungen'), constraints),
+            ...(cert.keyUsage.length
+                ? certField(msg('Key usage', 'Schlüsselverwendung'), cert.keyUsage.join(', '))
+                : []),
+            ...(cert.extendedKeyUsage.length
+                ? certField(msg('Extended key usage', 'Erweiterte Verwendung'), cert.extendedKeyUsage.join(', '))
+                : []),
+            ...(cert.subjectAltNames.length
+                ? certField(msg('Subject alt. names', 'Alternative Namen (SAN)'), cert.subjectAltNames.join(', '))
+                : []),
+            ...(cert.policies.length
+                ? certField(msg('Certificate policies', 'Richtlinien'), cert.policies.join(', '), true)
+                : []),
+            ...(cert.criticalExtensions.length
+                ? certField(msg('Critical extensions', 'Kritische Erweiterungen'), cert.criticalExtensions.join(', '))
+                : [])
+        );
+
+        const badges = h(
+            'div',
+            'cert-badges',
+            h('span', 'cert-badge cert-role', role),
+            cert.selfIssued && index === 0
+                ? h('span', 'cert-badge cert-role', msg('Self-signed', 'Selbstsigniert'))
+                : null,
+            h(
+                'span',
+                `cert-badge ${cert.validAtCheck ? 'cert-valid' : 'cert-invalid'}`,
+                cert.validAtCheck ? msg('Valid', 'Gültig') : msg('Outside validity period', 'Außerhalb der Gültigkeit')
+            )
+        );
+
+        list.append(
+            h('div', 'cert-card', h('div', 'cert-head', badges, h('div', 'cert-actions', copyFp, savePem)), fields)
+        );
+    });
+    const details = h('details', 'cert-inspector', summary, list);
+    return details;
+}
+
 function renderSignatures(signatures: Signature[], verification: VerificationInfo, jump: Jump) {
     const panel = $('sigPanel');
     panel.hidden = signatures.length === 0;
@@ -190,7 +295,8 @@ function renderSignatures(signatures: Signature[], verification: VerificationInf
                     h('span', 'sig-path', entry.path),
                     jumpButton(entry.diagnostic, jump)
                 ),
-                ...entry.lines.map(checkLine)
+                ...entry.lines.map(checkLine),
+                renderCertificates(entry.certificates)
             )
         )
     );

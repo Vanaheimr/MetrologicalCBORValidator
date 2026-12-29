@@ -17,7 +17,19 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { rootCertificates } from 'node:tls';
 import { bytesToHex, hexToBytes, jsonTextToMcbor } from '@vanaheimr/metrological-cbor';
-import { CoseSign, CoseSign1, CoseMac0, CoseEncrypt0, CoseKey, CoseCurves, CoseAlgorithms } from '@vanaheimr/cose';
+import {
+    CoseSign,
+    CoseSign1,
+    CoseMac0,
+    CoseEncrypt0,
+    CoseCertificateChain,
+    CoseHeaders,
+    CoseKey,
+    CoseCurves,
+    CoseAlgorithms,
+    HeaderLabel,
+    label,
+} from '@vanaheimr/cose';
 import { signedRecord, publicKeys } from './fixtures/signed-record.mjs';
 import { smallOrderSignature } from './fixtures/small-order-signature.mjs';
 import { assertCurrentReport } from './report-schema.mjs';
@@ -735,6 +747,72 @@ test.describe('CBOR → JSON', () => {
 
         await page.locator('#language').selectOption('de');
         await expect(meter).toContainText('Die Signatur ist über das angegebene Zertifikat vertrauenswürdig.');
+    });
+
+    test('inspects embedded X.509 certificates, downloads PEM and stays accessible', async ({ page }) => {
+        await page.getByRole('button', { name: 'COSE with certificate' }).click();
+        const inspector = signatures(page).locator('details.cert-inspector');
+        await expect(inspector.locator('> summary')).toHaveText('Inspect certificate (1)');
+        await inspector.locator('> summary').click();
+        await expect(inspector).toContainText('CN=meter-0042');
+        await expect(inspector).toContainText('2A (X.509 v3)');
+        await expect(inspector).toContainText('P-256');
+        await expect(inspector).toContainText('digitalSignature');
+        await expect(inspector).toContainText('CA: no');
+        await expect(inspector.locator('.cert-valid')).toHaveText('Valid');
+
+        // Downloading the PEM yields the exact certificate that can serve as trust anchor.
+        const [pemDownload] = await Promise.all([
+            page.waitForEvent('download'),
+            inspector.getByRole('button', { name: 'Download PEM' }).click(),
+        ]);
+        const pem = await (await pemDownload.createReadStream()).setEncoding('utf8').reduce((a, b) => a + b);
+        expect(pem).toMatch(/^-----BEGIN CERTIFICATE-----/);
+        await verifyKey(page).fill(pem);
+        await expect(status(page)).toHaveClass(/\bok\b/);
+
+        // Switching to a time after expiry flips the validity badge.
+        await page.locator('#validationTime').fill('2040-01-01T00:00');
+        await expect(signatures(page).locator('details.cert-inspector > summary')).toBeVisible();
+        await signatures(page).locator('details.cert-inspector > summary').click();
+        await expect(signatures(page).locator('.cert-invalid')).toHaveText('Outside validity period');
+
+        // German localization keeps the inspector open and translates labels.
+        await page.locator('#language').selectOption('de');
+        await expect(signatures(page).locator('details.cert-inspector > summary')).toHaveText(
+            'Zertifikat untersuchen (1)'
+        );
+        await expect(signatures(page).locator('details.cert-inspector')).toContainText('SHA-256-Fingerabdruck');
+        await expect(signatures(page).locator('.cert-invalid')).toHaveText('Außerhalb der Gültigkeit');
+        await page.locator('#language').selectOption('en');
+
+        // Multi-certificate chain offers chain PEM download and fits a phone without overflow.
+        const example = CoseSign1.parse(hexToBytes(await input(page).inputValue()));
+        const cert = example.certificateChain.endEntity;
+        const twoCerts = new CoseCertificateChain([cert, cert]);
+        const multi = new CoseSign1(
+            CoseHeaders.create(CoseAlgorithms.ESP256).toProtectedBytes(),
+            CoseHeaders.empty.set(label(HeaderLabel.x5Chain), twoCerts.toCbor()),
+            example.payload,
+            example.signature
+        );
+        await page.setViewportSize({ width: 375, height: 812 });
+        await input(page).fill(bytesToHex(multi.toBytes()));
+        await page.locator('#validationTime').fill('');
+        const chainInspector = signatures(page).locator('details.cert-inspector');
+        await expect(chainInspector.locator('> summary')).toHaveText('Inspect certificate chain (2)');
+        await chainInspector.locator('> summary').click();
+        await expect(chainInspector.getByRole('button', { name: 'Download chain (PEM)' })).toBeVisible();
+        await expect(chainInspector.locator('.cert-card')).toHaveCount(2);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+
+        for (const colorScheme of ['light', 'dark']) {
+            await page.emulateMedia({ colorScheme });
+            const { violations } = await new AxeBuilder({ page })
+                .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+                .analyze();
+            expect(violations.map((violation) => violation.id)).toEqual([]);
+        }
     });
 
     test('reports an unrelated trust anchor separately from a valid signature', async ({ page }) => {

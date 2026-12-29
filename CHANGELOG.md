@@ -40,6 +40,11 @@ The entries compare with the state of 2026-12-22.
 - Certificate chains (`x5chain`) carried by countersignatures are validated
   against supplied trust anchors (including chosen validation time and RFC 9360
   protection warnings), in both the validator and the second opinion.
+- An expandable certificate inspector in **Signatures** shows every certificate
+  of an embedded `x5chain` (subject, issuer, validity period, public key,
+  signature algorithm, serial number, SHA-256 fingerprint, basic constraints,
+  key usages, SANs, policies and critical extensions), with SHA-256 copy and
+  PEM download buttons.
 - `index.html` has a Content Security Policy that refuses every connection of
   the page to other hosts and every upload. The README names the header that
   covers the worker as well.

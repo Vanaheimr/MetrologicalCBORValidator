@@ -52,6 +52,29 @@ export interface Check {
     code?: string;
 }
 
+/** Structured X.509 certificate details for the UI certificate inspector (never exported in reports). */
+export interface CertificateInfo {
+    version: number;
+    serialHex: string;
+    subject: string;
+    issuer: string;
+    notBefore: string;
+    notAfter: string;
+    validAtCheck: boolean;
+    signatureAlgorithm: string;
+    publicKey: string;
+    fingerprintSha256: string;
+    isCa: boolean;
+    pathLength: number | null;
+    selfIssued: boolean;
+    keyUsage: string[];
+    extendedKeyUsage: string[];
+    subjectAltNames: string[];
+    policies: string[];
+    criticalExtensions: string[];
+    pem: string;
+}
+
 export interface Signature {
     path: string;
     title: Message;
@@ -61,6 +84,8 @@ export interface Signature {
     trust?: 'trusted' | 'failed' | 'unchecked';
     trustFailure?: boolean;
     detached?: boolean;
+    // Embedded X.509 chain (end-entity first) for the UI certificate inspector.
+    certificates?: CertificateInfo[];
     // Identifies the public key the signature is valid for.
     confirmedBy?: string;
     // Whether the confirmed signature covers the supplied external data. Absent without such data.

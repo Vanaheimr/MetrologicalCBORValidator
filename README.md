@@ -229,6 +229,14 @@ without a trusted certificate too, because it reads the chain either way. A
 critical `x5t` also has to match the certificate. Otherwise the signature
 counts as invalid.
 
+Expand **Inspect certificate** on any certificate-backed signature or
+countersignature to view each certificate in its `x5chain` — subject, issuer,
+validity period, public key, signature algorithm, serial number, SHA-256
+fingerprint, basic constraints, key usages, SANs, policies and critical
+extensions — and to copy its SHA-256 fingerprint or download the certificate
+(or complete chain) as PEM. Raw certificates are never included in exported
+JSON reports.
+
 ### Choosing the validation time
 
 Certificates expire, but a measurement may have to be checked years later.

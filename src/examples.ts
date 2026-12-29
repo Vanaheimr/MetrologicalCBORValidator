@@ -26,7 +26,31 @@ import {
     label,
 } from '@vanaheimr/cose';
 
-export type Examples = Record<Mode, { label: string | Message; value: string; key?: string }[]>;
+export interface Example {
+    readonly label: string | Message;
+    readonly value: string;
+    readonly key?: string;
+}
+
+export type Examples = Record<Mode, Example[]>;
+
+function once<T>(build: () => T): () => T {
+    let cached: { value: T } | undefined;
+    return () => (cached ??= { value: build() }).value;
+}
+
+function lazyDecodeExample(label: string | Message, build: () => { value: string; key?: string }): Example {
+    const resolve = once(build);
+    return {
+        label,
+        get value() {
+            return resolve().value;
+        },
+        get key() {
+            return resolve().key ?? '';
+        },
+    };
+}
 
 const SESSION_JSON = {
     meter: '1ISA0000000042',
@@ -96,131 +120,116 @@ const TRANSACTION_KEYS = {
         '3CCB4B4C1B842720724671655551F9E2918C8943EAE8C2FA',
 };
 
-export function buildExamples() {
-    const examples: Examples = { decode: [], encode: [] };
-
-    try {
-        const reading = metrologicalValue({
-            value: decimal(50, -1),
-            unit: unitById(Units.Ampere),
-            prefix: SIPrefix.Milli,
+export function buildExamples(): Examples {
+    const sessionBytes = once(() => jsonToMcbor(SESSION_JSON, { readings: 'auto' }));
+    const signedSession = once(() => {
+        const key = CoseKey.fromPrivateScalar(CoseCurves.P256, hexToBytes(EXAMPLE_KEY_SCALAR), {
+            algorithm: CoseAlgorithms.ESP256,
+            keyIdentifier: utf8('meter-0042'),
         });
-        examples.decode.push({ label: '5.0 mA', value: bytesToHex(encodeMetrologicalValue(reading)) });
-    } catch {
-        /* keep the page alive without this example */
-    }
+        return { key, signed: CoseSign1.sign(sessionBytes(), key) };
+    });
 
-    try {
-        const calibrated = metrologicalValue({
-            value: decimal(23000, -2),
-            unit: unitById(Units.Volt),
-            uncertainty: uncertainty({ magnitude: decimal(12, -2), coverageFactor: integer(2) }),
-        });
-        examples.decode.push({ label: '(230.00 ±0.12) V', value: bytesToHex(encodeMetrologicalValue(calibrated)) });
-    } catch {
-        /* see above */
-    }
-
-    let sessionBytes;
-    try {
-        sessionBytes = jsonToMcbor(SESSION_JSON, { readings: 'auto' });
-        examples.decode.push({ label: msg('Charging session', 'Ladevorgang'), value: bytesToHex(sessionBytes) });
-    } catch {
-        /* see above */
-    }
-
-    // A message that names its key only by identifier is checked with the
-    // public key the example puts into the key field.
-    try {
-        if (sessionBytes) {
-            const key = CoseKey.fromPrivateScalar(CoseCurves.P256, hexToBytes(EXAMPLE_KEY_SCALAR), {
-                algorithm: CoseAlgorithms.ESP256,
-                keyIdentifier: utf8('meter-0042'),
-            });
-            const signed = CoseSign1.sign(sessionBytes, key);
-            examples.decode.push({
-                label: msg('COSE-signed record', 'COSE-signierter Datensatz'),
+    // Decode examples without a signature return an empty key so a key from an
+    // earlier example does not linger as an unexplained failure. Each generated
+    // example is encoded and signed on first access and cached afterwards.
+    const decode: Example[] = [
+        lazyDecodeExample('5.0 mA', () => ({
+            value: bytesToHex(
+                encodeMetrologicalValue(
+                    metrologicalValue({
+                        value: decimal(50, -1),
+                        unit: unitById(Units.Ampere),
+                        prefix: SIPrefix.Milli,
+                    })
+                )
+            ),
+        })),
+        lazyDecodeExample('(230.00 ±0.12) V', () => ({
+            value: bytesToHex(
+                encodeMetrologicalValue(
+                    metrologicalValue({
+                        value: decimal(23000, -2),
+                        unit: unitById(Units.Volt),
+                        uncertainty: uncertainty({ magnitude: decimal(12, -2), coverageFactor: integer(2) }),
+                    })
+                )
+            ),
+        })),
+        lazyDecodeExample(msg('Charging session', 'Ladevorgang'), () => ({
+            value: bytesToHex(sessionBytes()),
+        })),
+        // A message that names its key only by identifier is checked with the
+        // public key the example puts into the key field.
+        lazyDecodeExample(msg('COSE-signed record', 'COSE-signierter Datensatz'), () => {
+            const { key, signed } = signedSession();
+            return {
                 value: bytesToHex(signed.toBytes()),
                 key: bytesToHex(key.publicKey().toBytes()),
-            });
-
-            // The same record, countersigned by the operator's backend
-            // [RFC 9338]: a second party vouching for the meter's signature.
-            // The key field holds both public keys, one per line.
+            };
+        }),
+        // The same record, countersigned by the operator's backend
+        // [RFC 9338]: a second party vouching for the meter's signature.
+        // The key field holds both public keys, one per line.
+        lazyDecodeExample(msg('COSE with countersignature', 'COSE mit Gegensignatur'), () => {
+            const { key, signed } = signedSession();
             const backend = CoseKey.fromPrivateScalar(CoseCurves.P256, hexToBytes(EXAMPLE_COUNTERSIGNER_SCALAR), {
                 algorithm: CoseAlgorithms.ESP256,
                 keyIdentifier: utf8('operator-backend'),
             });
-            examples.decode.push({
-                label: msg('COSE with countersignature', 'COSE mit Gegensignatur'),
+            return {
                 value: bytesToHex(signed.addCountersignature(backend).toBytes()),
                 key: `${bytesToHex(key.publicKey().toBytes())}\n${bytesToHex(backend.publicKey().toBytes())}`,
-            });
-        }
-    } catch {
-        /* see above */
-    }
-
-    // A message that carries its certificate is checked against it without
-    // any key — and against a trust anchor only when one is supplied.
-    try {
-        if (sessionBytes) {
+            };
+        }),
+        // A message that carries its certificate is checked against it without
+        // any key — and against a trust anchor only when one is supplied.
+        lazyDecodeExample(msg('COSE with certificate', 'COSE mit Zertifikat'), () => {
             const key = CoseKey.fromPrivateScalar(CoseCurves.P256, hexToBytes(EXAMPLE_CERTIFICATE_SCALAR), {
                 algorithm: CoseAlgorithms.ESP256,
             });
             const chain = new CoseCertificateChain([X509Certificate.parse(hexToBytes(EXAMPLE_CERTIFICATE))]);
             const headers = CoseHeaders.create(CoseAlgorithms.ESP256).set(label(HeaderLabel.x5Chain), chain.toCbor());
-            const signed = CoseSign1.signWithHeaders(sessionBytes, key, headers, null);
-            examples.decode.push({
-                label: msg('COSE with certificate', 'COSE mit Zertifikat'),
-                value: bytesToHex(signed.toBytes()),
-                key: '',
-            });
-        }
-    } catch {
-        /* see above */
-    }
+            const signed = CoseSign1.signWithHeaders(sessionBytes(), key, headers, null);
+            return { value: bytesToHex(signed.toBytes()) };
+        }),
+        {
+            label: msg('Signed transaction', 'Signierte Transaktion'),
+            value: TRANSACTION,
+            key: Object.values(TRANSACTION_KEYS).join('\n'),
+        },
+    ];
 
-    examples.decode.push({
-        label: msg('Signed transaction', 'Signierte Transaktion'),
-        value: TRANSACTION,
-        key: Object.values(TRANSACTION_KEYS).join('\n'),
-    });
+    const encode: Example[] = [
+        {
+            label: msg('Simple readings', 'Einfache Messwerte'),
+            value: JSON.stringify(
+                {
+                    device: 'EVSE-01',
+                    voltage: '230.0 V',
+                    current: '16 A',
+                    power: '3.68 kW',
+                    note: 'free text stays text',
+                },
+                null,
+                2
+            ),
+        },
+        {
+            label: msg('Charging session', 'Ladevorgang'),
+            value: JSON.stringify(SESSION_JSON, null, 2),
+        },
+        // Written as text: JSON.stringify could not even hold the counter.
+        {
+            label: msg('Exact numbers', 'Exakte Zahlen'),
+            value:
+                '{\n' +
+                '  "registerCount": 18446744073709551615,\n' +
+                '  "pricePerKWh":   0.30,\n' +
+                '  "energy":        "1.10 kWh"\n' +
+                '}',
+        },
+    ];
 
-    // Examples without a signature leave the key field empty, so that a key
-    // from an earlier example does not linger as an unexplained failure.
-    for (const example of examples.decode) example.key ??= '';
-
-    examples.encode.push({
-        label: msg('Simple readings', 'Einfache Messwerte'),
-        value: JSON.stringify(
-            {
-                device: 'EVSE-01',
-                voltage: '230.0 V',
-                current: '16 A',
-                power: '3.68 kW',
-                note: 'free text stays text',
-            },
-            null,
-            2
-        ),
-    });
-
-    examples.encode.push({
-        label: msg('Charging session', 'Ladevorgang'),
-        value: JSON.stringify(SESSION_JSON, null, 2),
-    });
-
-    // Written as text: JSON.stringify could not even hold the counter.
-    examples.encode.push({
-        label: msg('Exact numbers', 'Exakte Zahlen'),
-        value:
-            '{\n' +
-            '  "registerCount": 18446744073709551615,\n' +
-            '  "pricePerKWh":   0.30,\n' +
-            '  "energy":        "1.10 kWh"\n' +
-            '}',
-    });
-
-    return examples;
+    return { decode, encode };
 }

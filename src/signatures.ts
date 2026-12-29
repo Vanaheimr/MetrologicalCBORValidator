@@ -35,6 +35,7 @@ import { errorMessage, issue } from './errors.ts';
 import { COSE_TAGS, walkContent, formatPath } from './content.ts';
 import { isPrivateKey } from './private-keys.ts';
 import { AAD_NOT_COVERED, CERTIFICATE_UNPROTECTED, isUnchecked } from './report.ts';
+import { describeCertificate } from './certificates.ts';
 import {
     readAbbreviatedCountersignature,
     readFullCountersignatures,
@@ -544,6 +545,7 @@ function checkSigner(
     // full binding checks (including x5t and critical headers) as the
     // only way a certificate-backed signature can become trusted.
     const { at, chosen } = supplied.time;
+    entry.certificates = chain.certificates.map((cert) => describeCertificate(cert, at));
     const validation = anchors.length ? chain.validate(anchors, { at }) : null;
     const binding = verifyChain && validation?.verified ? verifyChain(anchors, { at, ...options }) : null;
     const signature = binding?.verified ? binding : verify(chain.publicKey());
