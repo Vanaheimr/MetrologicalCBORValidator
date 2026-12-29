@@ -5,6 +5,7 @@ export interface Handover {
     keyText: string;
     externalAad: string;
     validationTime: string;
+    decrypt?: boolean;
 }
 
 /** Both pages have the same origin, and nobody else gets or sends these messages. */

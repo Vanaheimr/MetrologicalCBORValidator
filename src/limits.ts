@@ -136,13 +136,15 @@ export function inspectDocument(root: CborValue, maxDepth: number, coseTags: Rec
                 role === 'signatures' ||
                 role === 'recipients' ||
                 (role === 'counter' && item.items[0]?.type === 'array');
-            const roles = role === 'counter' ? ['protected', 'unprotected'] : role;
+            const roles = role === 'counter' ? ['protected', 'unprotected', 'signature'] : role;
             item.items.forEach((child, i) =>
                 visit(
                     child,
                     depth + 1,
                     list
-                        ? ['protected', 'unprotected', 'signature', 'recipients']
+                        ? role === 'recipients'
+                            ? ['protected', 'unprotected', 'ciphertext', 'recipients']
+                            : ['protected', 'unprotected', 'signature']
                         : Array.isArray(roles)
                           ? roles[i]
                           : nested
@@ -157,28 +159,53 @@ export function inspectDocument(root: CborValue, maxDepth: number, coseTags: Rec
                 role === 'embeddedContent' ||
                 (role === 'content' && startsWithSignedMessage(item.value)))
         ) {
-            bytesLeft -= item.value.length;
-            if (bytesLeft < 0)
-                limit(
-                    msg(
-                        'Embedded CBOR exceeds 2 MiB in total.',
-                        'Die eingebetteten CBOR-Daten umfassen insgesamt mehr als 2 MiB.'
-                    )
-                );
-            let child;
-            try {
-                child = decode(item.value, { strict: false, limits: decoderLimits(maxDepth) });
-            } catch (error) {
-                if (error instanceof CborError && error.code === 'ERR_CBOR_LIMIT_EXCEEDED') throw error;
-                return; // A COSE payload need not be CBOR.
-            }
-            embedded.set(item, child);
-            // Tag 24 and COSE link from their tag, not also from the byte string.
-            if (nested) content.set(item, child);
-            visit(child, depth + 1, role === 'payload' || role === 'embeddedContent' ? 'content' : undefined);
+            decodeEmbedded(item, item.value, depth, role);
         }
     }
 
+    function decodeEmbedded(
+        node: CborValue,
+        bytes: Uint8Array,
+        depth: number,
+        role: string,
+        linkFrom?: CborValue
+    ): CborValue | null {
+        if (!bytes.length) return null;
+        bytesLeft -= bytes.length;
+        if (bytesLeft < 0)
+            limit(
+                msg(
+                    'Embedded CBOR exceeds 2 MiB in total.',
+                    'Die eingebetteten CBOR-Daten umfassen insgesamt mehr als 2 MiB.'
+                )
+            );
+        let child;
+        try {
+            child = decode(bytes, { strict: false, limits: decoderLimits(maxDepth) });
+        } catch (error) {
+            if (error instanceof CborError && error.code === 'ERR_CBOR_LIMIT_EXCEEDED') throw error;
+            return null; // A COSE payload need not be CBOR.
+        }
+        embedded.set(node, child);
+        if (linkFrom) content.set(linkFrom, child);
+        else if (role === 'content') content.set(node, child);
+        visit(child, depth + 1, role === 'payload' || role === 'embeddedContent' ? 'content' : undefined);
+        return child;
+    }
+
     visit(root, 0);
-    return { embedded, content };
+    return {
+        embedded,
+        content,
+        /** Decodes a decrypted plaintext as CBOR under the document's shared depth, item and byte budgets. */
+        inspectDecrypted(
+            tagNode: CborValue,
+            ciphertextNode: CborValue | undefined,
+            plaintext: Uint8Array,
+            depth: number
+        ) {
+            const target = ciphertextNode ?? tagNode;
+            return decodeEmbedded(target, plaintext, depth, 'payload', tagNode);
+        },
+    };
 }

@@ -60,6 +60,7 @@ function renderExampleButtons() {
             if (example.key !== undefined) {
                 $('verifyKey').value = example.key;
                 $('validationTime').value = $('externalAad').value = '';
+                $('decryptEncrypted').checked = false;
             }
             run();
         });
@@ -134,7 +135,9 @@ function failRun(message: Message, code = 'ERR_VALIDATION') {
 
 // Keep these fields visible and focused while they are being edited.
 const isVerificationField = (target: EventTarget | null) =>
-    (['verifyKey', 'externalAad', 'validationTime', 'secondInput'] as const).some((id) => target === $(id));
+    (['verifyKey', 'externalAad', 'validationTime', 'secondInput', 'decryptEncrypted'] as const).some(
+        (id) => target === $(id)
+    );
 
 function run() {
     // Other keys, limits or times judge the original differently too.
@@ -261,6 +264,7 @@ function start() {
             externalAad,
             second: state.mode === 'decode' ? $('secondInput').value : null,
             validationTime,
+            decrypt: state.mode === 'decode' && $('decryptEncrypted').checked,
             keyText,
             maxKiB,
             maxDepth: depth.valueAsNumber,
@@ -368,6 +372,7 @@ function offerSecondOpinion({ bytes }: ValidationResponse) {
         keyText: decode ? $('verifyKey').value : '',
         externalAad: decode ? $('externalAad').value : '',
         validationTime: decode ? $('validationTime').value : '',
+        decrypt: decode && $('decryptEncrypted').checked,
     };
     $('secondOpinion').hidden = false;
 }
@@ -612,6 +617,7 @@ export function init(url: string) {
     });
 
     $('detectReadings').addEventListener('change', run);
+    $('decryptEncrypted').addEventListener('change', run);
 
     for (const button of document.querySelectorAll<HTMLButtonElement>('button.copy')) {
         button.addEventListener('click', async () => {
@@ -627,6 +633,7 @@ export function init(url: string) {
         });
     }
 
+    $('appVersion').textContent = `v${__APP_VERSION__}`;
     $('mcborVersion').textContent = `v${__MCBOR_VERSION__}`;
     $('coseVersion').textContent = `v${__COSE_VERSION__}`;
 

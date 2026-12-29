@@ -95,6 +95,7 @@ function run() {
             externalAad: aad.bytes,
             keyText: boundedKeyText($('verifyKey').value),
             validationTime,
+            decrypt: $('decryptEncrypted').checked,
         } satisfies OpinionRequest);
     } catch (error) {
         failRun(
@@ -147,6 +148,7 @@ function take(received: Handover) {
     $('verifyKey').value = received.keyText;
     $('externalAad').value = received.externalAad;
     $('validationTime').value = received.validationTime;
+    $('decryptEncrypted').checked = Boolean(received.decrypt);
     const size = received.document.length;
     const payload = received.payload;
     setText(
@@ -179,6 +181,7 @@ export function initOpinionPage(url: string) {
     setStatus('idle', msg('Waiting for input …', 'Warten auf Eingabe …'));
     for (const id of ['input', 'verifyKey', 'externalAad', 'validationTime'] as const)
         $(id).addEventListener('input', scheduleRun);
+    $('decryptEncrypted').addEventListener('change', run);
     // Browsers report no input while a date is incomplete.
     $('validationTime').addEventListener('blur', () => {
         if ($('validationTime').validity.badInput) run();
@@ -202,6 +205,7 @@ export function initOpinionPage(url: string) {
         $('input').focus();
         run();
     });
+    $('appVersion').textContent = `v${__APP_VERSION__}`;
     $('mcborVersion').textContent = `v${__MCBOR_VERSION__}`;
     $('coseVersion').textContent = `v${__COSE_VERSION__}`;
     $('rustMcborVersion').textContent = __RUST_MCBOR_VERSION__;

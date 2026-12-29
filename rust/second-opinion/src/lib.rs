@@ -2,7 +2,7 @@
 //!
 //! `src/opinion.ts` asks the TypeScript libraries the same questions in the same
 //! order. Change both together. All decoding, formatting and cryptography is left
-//! to the libraries. This file only finds the readings and signatures.
+//! to the libraries. This file only finds the readings and COSE structures.
 
 use std::cell::Cell;
 
@@ -11,14 +11,22 @@ use metrological_cbor::registry::UnitRegistry;
 use metrological_cbor::text::render_tag;
 use metrological_cbor::{BigInt, Error, ErrorCode};
 use serde_json::{json, Value};
+use vanaheimr_cose::algorithm::{verify_with, AlgorithmFamily};
+use vanaheimr_cose::headers::{resolve_algorithm, verify_critical_header_parameters};
 use vanaheimr_cose::x5chain::ChainValidationOptions;
 use vanaheimr_cose::{
-    CoseKey, CoseParseLimits, CoseSign, CoseSign1, CoseSignature, UtcTimestamp, Verification,
-    VerifyOptions, X509Certificate,
+    digest, encode_deterministic, CoseAlgorithm, CoseEncrypt, CoseEncrypt0, CoseHeaders, CoseKey,
+    CoseMac, CoseMac0, CoseParseLimits, CoseSign, CoseSign1, CoseSignature, DecryptOptions,
+    Decryption, DigestAlgorithm, Mac0VerifyOptions, MacVerifyOptions, UtcTimestamp, Verification,
+    VerifyOptions, X509Certificate, KEY_TYPE_SYMMETRIC,
 };
 
 const X5CHAIN: i64 = 33;
 const X5T: i64 = 34;
+const MAX_EMBEDDED_BYTES: usize = 2 * 1024 * 1024;
+const MAX_READINGS: usize = 1_000;
+const MAX_SIGNATURES: usize = 256;
+const MAX_COUNTERSIGNATURE_DEPTH: usize = 64;
 
 /// Verifies a signature together with the chain to a trust anchor.
 type VerifyTrust<'a> =
@@ -55,29 +63,253 @@ fn limit(message: &str) -> Failure {
     }
 }
 
-/// A key as supplied: a COSE_Key, or a certificate, which is a trust anchor as well.
-fn read_key(bytes: &[u8]) -> Result<(CoseKey, Option<X509Certificate>), String> {
+/// One parsed key entry: public key (for signatures), secret key (for MAC/decryption),
+/// and optional X.509 certificate trust anchor.
+struct ParsedKey {
+    public: Option<CoseKey>,
+    secret: Option<CoseKey>,
+    anchor: Option<X509Certificate>,
+}
+
+/// A key as supplied: a COSE_Key (public, private or symmetric), or a certificate.
+fn read_key(bytes: &[u8]) -> Result<ParsedKey, String> {
     if bytes.first() == Some(&0x30) {
         let certificate = X509Certificate::parse(bytes).map_err(|e| e.to_string())?;
-        return Ok((certificate.public_key.clone(), Some(certificate)));
+        return Ok(ParsedKey {
+            public: Some(certificate.public_key.clone()),
+            secret: None,
+            anchor: Some(certificate),
+        });
     }
     let key = CoseKey::parse_bytes(bytes).map_err(|e| e.to_string())?;
-    let key = if key.is_private() {
-        key.public_key().map_err(|e| e.to_string())?
-    } else {
-        key
+    if key.key_type == KEY_TYPE_SYMMETRIC {
+        return Ok(ParsedKey {
+            public: None,
+            secret: Some(key),
+            anchor: None,
+        });
+    }
+    if key.is_private() {
+        let public = key.public_key().map_err(|e| e.to_string())?;
+        return Ok(ParsedKey {
+            public: Some(public),
+            secret: Some(key),
+            anchor: None,
+        });
+    }
+    Ok(ParsedKey {
+        public: Some(key),
+        secret: None,
+        anchor: None,
+    })
+}
+
+/// Any COSE structure that can carry countersignatures in its unprotected headers (RFC 9338).
+struct CountersignTarget<'a> {
+    protected_bytes: &'a [u8],
+    unprotected: &'a CoseHeaders,
+    payload: Option<&'a [u8]>,
+    is_detached: bool,
+    other_fields: Vec<&'a [u8]>,
+}
+
+fn to_be_countersigned(
+    target: &CountersignTarget<'_>,
+    sign_protected: Option<&[u8]>,
+    external_aad: Option<&[u8]>,
+    payload: &[u8],
+    rfc8152: bool,
+) -> Option<Vec<u8>> {
+    let abbreviated = sign_protected.is_none();
+    let has_other = !rfc8152 && !target.other_fields.is_empty();
+    let context = match (abbreviated, has_other) {
+        (true, true) => "CounterSignature0V2",
+        (true, false) => "CounterSignature0",
+        (false, true) => "CounterSignatureV2",
+        (false, false) => "CounterSignature",
     };
-    Ok((key, None))
+    let mut items = vec![
+        CborValue::Text(context.to_string()),
+        CborValue::Bytes(target.protected_bytes.to_vec()),
+    ];
+    if let Some(sp) = sign_protected {
+        items.push(CborValue::Bytes(sp.to_vec()));
+    }
+    items.push(CborValue::Bytes(external_aad.unwrap_or(&[]).to_vec()));
+    items.push(CborValue::Bytes(payload.to_vec()));
+    if has_other {
+        items.push(CborValue::Array(
+            target
+                .other_fields
+                .iter()
+                .map(|field| CborValue::Bytes((*field).to_vec()))
+                .collect(),
+        ));
+    }
+    encode_deterministic(&CborValue::Array(items)).ok()
+}
+
+fn verify_raw_signature(
+    algorithm: CoseAlgorithm,
+    key: &CoseKey,
+    to_be_signed: &[u8],
+    signature: &[u8],
+) -> Verification {
+    if !algorithm.is_signing() {
+        return Verification::not_verified("Not a signature algorithm.");
+    }
+    let material = match key.check_verification_key(algorithm) {
+        Ok(m) => m,
+        Err(e) => return Verification::not_verified(e.message()),
+    };
+    match verify_with(
+        algorithm,
+        key.curve(),
+        to_be_signed,
+        signature,
+        material.as_borrowed(),
+    ) {
+        Ok(true) => Verification::verified(),
+        Ok(false) => Verification::not_verified("Invalid signature."),
+        Err(e) => Verification::not_verified(e.message()),
+    }
+}
+
+fn verify_full_countersignature(
+    target: &CountersignTarget<'_>,
+    cs: &CoseSignature,
+    key: &CoseKey,
+    options: &VerifyOptions<'_>,
+    rfc8152: bool,
+) -> Verification {
+    let crit = verify_critical_header_parameters(
+        &cs.protected_header,
+        &cs.unprotected_header,
+        &options.also_understood,
+    );
+    if !crit.is_verified() {
+        return crit;
+    }
+    let expected = options.expected_algorithm.or(key.algorithm);
+    let alg = match resolve_algorithm(
+        &cs.protected_header,
+        &cs.unprotected_header,
+        expected,
+        "This countersignature",
+    ) {
+        Ok(a) => a,
+        Err(reason) => return Verification::not_verified(reason),
+    };
+    let Some(payload) = target.payload.or(options.detached_payload) else {
+        return Verification::not_verified("Detached payload is required.");
+    };
+    let Some(tbs) = to_be_countersigned(
+        target,
+        Some(&cs.protected_header_bytes),
+        options.external_aad,
+        payload,
+        rfc8152,
+    ) else {
+        return Verification::not_verified("Failed to encode Countersign_structure.");
+    };
+    verify_raw_signature(alg, key, &tbs, &cs.signature)
+}
+
+fn verify_abbreviated_countersignature(
+    target: &CountersignTarget<'_>,
+    sig_bytes: &[u8],
+    key: &CoseKey,
+    options: &VerifyOptions<'_>,
+    rfc8152: bool,
+) -> Verification {
+    let Some(alg) = options.expected_algorithm.or(key.algorithm) else {
+        return Verification::not_verified("No algorithm.");
+    };
+    let Some(payload) = target.payload.or(options.detached_payload) else {
+        return Verification::not_verified("Detached payload is required.");
+    };
+    let Some(tbs) = to_be_countersigned(target, None, options.external_aad, payload, rfc8152)
+    else {
+        return Verification::not_verified("Failed to encode Countersign_structure.");
+    };
+    verify_raw_signature(alg, key, &tbs, sig_bytes)
+}
+
+fn verify_countersignature_with_chain(
+    cs: &CoseSignature,
+    anchors: &[X509Certificate],
+    options: &VerifyOptions<'_>,
+    chain_options: &ChainValidationOptions,
+    verify: impl FnOnce(&CoseKey, &VerifyOptions<'_>) -> Verification,
+) -> bool {
+    let mut understood = options.also_understood.clone();
+    understood.push(label(X5CHAIN));
+    understood.push(label(X5T));
+    if !verify_critical_header_parameters(&cs.protected_header, &cs.unprotected_header, &understood)
+        .is_verified()
+    {
+        return false;
+    }
+    let Ok(Some(chain)) = cs.certificate_chain() else {
+        return false;
+    };
+    let Ok(thumbprint) = cs.certificate_thumbprint() else {
+        return false;
+    };
+    if let Some(hash) = thumbprint {
+        if !hash.matches(chain.end_entity()).is_verified() {
+            return false;
+        }
+    }
+    if !chain.validate(anchors, chain_options).is_verified() {
+        return false;
+    }
+    if chain.end_entity().restricted_to_rsassa_pss {
+        if let Ok(alg) = resolve_algorithm(
+            &cs.protected_header,
+            &cs.unprotected_header,
+            options.expected_algorithm,
+            "This countersignature",
+        ) {
+            if alg.family() != AlgorithmFamily::RsaPss {
+                return false;
+            }
+        }
+    }
+    let with_understood = VerifyOptions {
+        also_understood: understood,
+        ..options.clone()
+    };
+    verify(chain.public_key(), &with_understood).is_verified()
+}
+
+fn read_full_countersignatures(
+    headers: &CoseHeaders,
+    id: i64,
+) -> Result<Vec<CoseSignature>, String> {
+    let Some(value) = headers.get_int(id) else {
+        return Ok(Vec::new());
+    };
+    let items: &[CborValue] = match value {
+        CborValue::Array(arr) if matches!(arr.first(), Some(CborValue::Array(_))) => arr,
+        other => std::slice::from_ref(other),
+    };
+    items
+        .iter()
+        .map(|each| CoseSignature::parse_cbor(each).map_err(|e| e.to_string()))
+        .collect()
 }
 
 struct Run<'a> {
     limits: DecodeLimits,
     items: usize,
+    embedded_bytes: usize,
     // One entry per supplied key. None could not be read.
-    keys: Vec<Option<CoseKey>>,
+    keys: Vec<Option<ParsedKey>>,
     anchors: Vec<X509Certificate>,
     payload: Option<&'a [u8]>,
     external_aad: Option<&'a [u8]>,
+    decrypt: bool,
     at: UtcTimestamp,
     readings: Vec<Value>,
     signatures: Vec<Value>,
@@ -117,12 +349,30 @@ fn label(id: i64) -> CborValue {
 }
 
 impl Run<'_> {
+    fn push_signature(&mut self, entry: Value) -> Result<(), Failure> {
+        if self.signatures.len() >= MAX_SIGNATURES {
+            return Err(limit("more than 256 signatures"));
+        }
+        self.signatures.push(entry);
+        Ok(())
+    }
+
     fn options(&self, detached: bool) -> VerifyOptions<'_> {
         VerifyOptions {
             detached_payload: if detached { self.payload } else { None },
             external_aad: self.external_aad,
             ..Default::default()
         }
+    }
+
+    fn certificate_for(&self, secret_key: &CoseKey) -> Option<&X509Certificate> {
+        if secret_key.key_type == KEY_TYPE_SYMMETRIC {
+            return None;
+        }
+        let target = secret_key.thumbprint_input().ok()?;
+        self.anchors
+            .iter()
+            .find(|anchor| anchor.public_key.thumbprint_input().ok().as_deref() == Some(&target))
     }
 
     fn signature(
@@ -132,11 +382,13 @@ impl Run<'_> {
         signer: Described,
         verify: impl Fn(&CoseKey, &VerifyOptions<'_>) -> Verification,
         trust: Option<&VerifyTrust<'_>>,
-    ) {
+    ) -> Result<(), Failure> {
+        if self.signatures.len() >= MAX_SIGNATURES {
+            return Err(limit("more than 256 signatures"));
+        }
         if detached && self.payload.is_none() {
-            self.signatures
-                .push(json!({ "kind": kind, "kid": signer.kid, "state": "no-payload" }));
-            return;
+            return self
+                .push_signature(json!({ "kind": kind, "kid": signer.kid, "state": "no-payload" }));
         }
         let options = self.options(detached);
         // Whether anything confirmed the signature together with the external data.
@@ -182,7 +434,12 @@ impl Run<'_> {
         let keys: Vec<bool> = self
             .keys
             .iter()
-            .map(|key| key.as_ref().is_some_and(check))
+            .map(|entry| {
+                entry
+                    .as_ref()
+                    .and_then(|k| k.public.as_ref())
+                    .is_some_and(check)
+            })
             .collect();
         let own = match &signer.chain {
             Err(_) => "unreadable",
@@ -209,10 +466,131 @@ impl Run<'_> {
             "keys": keys, "certificate": own, "trust": trust,
             "aad": aad.get(),
         });
-        self.signatures.push(row);
+        self.push_signature(row)
     }
 
-    fn sign1(&mut self, message: &CoseSign1) {
+    fn countersignatures(
+        &mut self,
+        target: &CountersignTarget<'_>,
+        depth: usize,
+        sign1: Option<&CoseSign1>,
+    ) -> Result<(), Failure> {
+        if depth > MAX_COUNTERSIGNATURE_DEPTH {
+            return Err(limit("countersignature nesting too deep"));
+        }
+        let detached = target.is_detached;
+        let full_kinds: [(&str, i64, bool); 2] = [
+            ("Countersignature", 11, false),
+            ("Countersignature (RFC 8152)", 7, true),
+        ];
+        for (kind, id, rfc8152) in full_kinds {
+            let list = match sign1 {
+                Some(msg) if !rfc8152 => msg.countersignatures().map_err(|e| e.to_string()),
+                Some(msg) => msg.rfc8152_countersignatures().map_err(|e| e.to_string()),
+                None => read_full_countersignatures(target.unprotected, id),
+            };
+            match list {
+                Err(_) => self
+                    .push_signature(json!({ "kind": kind, "kid": null, "state": "unreadable" }))?,
+                Ok(list) => {
+                    for each in &list {
+                        let verify_raw = |key: &CoseKey, options: &VerifyOptions<'_>| match sign1 {
+                            Some(msg) if !rfc8152 => {
+                                msg.verify_countersignature(each, key, options)
+                            }
+                            Some(msg) => msg.verify_rfc8152_countersignature(each, key, options),
+                            None => {
+                                verify_full_countersignature(target, each, key, options, rfc8152)
+                            }
+                        };
+                        self.signature(
+                            kind,
+                            detached,
+                            described!(each),
+                            verify_raw,
+                            Some(&|anchors, options, chain| {
+                                verify_countersignature_with_chain(
+                                    each, anchors, options, chain, verify_raw,
+                                )
+                            }),
+                        )?;
+                        let nested = CountersignTarget {
+                            protected_bytes: &each.protected_header_bytes,
+                            unprotected: &each.unprotected_header,
+                            payload: Some(&each.signature),
+                            is_detached: false,
+                            other_fields: Vec::new(),
+                        };
+                        self.countersignatures(&nested, depth + 1, None)?;
+                    }
+                }
+            }
+        }
+
+        let abbr_kinds: [(&str, i64, bool); 2] = [
+            ("Abbreviated countersignature", 12, false),
+            ("Abbreviated countersignature (RFC 8152)", 9, true),
+        ];
+        for (kind, id, rfc8152) in abbr_kinds {
+            let Some(raw) = target.unprotected.get_int(id) else {
+                continue;
+            };
+            let CborValue::Bytes(sig_bytes) = raw else {
+                self.push_signature(json!({ "kind": kind, "kid": null, "state": "unreadable" }))?;
+                continue;
+            };
+            if detached && self.payload.is_none() {
+                self.push_signature(json!({ "kind": kind, "kid": null, "state": "no-payload" }))?;
+                continue;
+            }
+            let options = self.options(detached);
+            let aad = Cell::new(None);
+            let checked: Vec<bool> = self
+                .keys
+                .iter()
+                .map(|entry| {
+                    let Some(key) = entry.as_ref().and_then(|k| k.public.as_ref()) else {
+                        return false;
+                    };
+                    if !key.algorithm.is_some_and(CoseAlgorithm::is_signing) {
+                        return false;
+                    }
+                    if verify_abbreviated_countersignature(
+                        target, sig_bytes, key, &options, rfc8152,
+                    )
+                    .is_verified()
+                    {
+                        if options.external_aad.is_some() {
+                            aad.set(Some(true));
+                        }
+                        return true;
+                    }
+                    if options.external_aad.is_none() {
+                        return false;
+                    }
+                    let plain = VerifyOptions {
+                        external_aad: None,
+                        ..options.clone()
+                    };
+                    if verify_abbreviated_countersignature(target, sig_bytes, key, &plain, rfc8152)
+                        .is_verified()
+                    {
+                        aad.set(aad.get().or(Some(false)));
+                        return true;
+                    }
+                    false
+                })
+                .collect();
+            self.push_signature(json!({
+                "kind": kind, "kid": null, "state": "checked",
+                "keys": checked, "certificate": "none", "trust": "none",
+                "aad": aad.get(),
+            }))?;
+        }
+        Ok(())
+    }
+
+    fn sign1(&mut self, message: &CoseSign1) -> Result<(), Failure> {
         let detached = message.is_detached();
         self.signature(
             "COSE_Sign1",
@@ -224,41 +602,18 @@ impl Run<'_> {
                     .verify_with_certificate_chain(anchors, options, chain)
                     .is_verified()
             }),
-        );
-        type Verify = fn(&CoseSign1, &CoseSignature, &CoseKey, &VerifyOptions<'_>) -> Verification;
-        let kinds: [(&str, _, Verify); 2] = [
-            (
-                "Countersignature",
-                message.countersignatures(),
-                CoseSign1::verify_countersignature,
-            ),
-            (
-                "Countersignature (RFC 8152)",
-                message.rfc8152_countersignatures(),
-                CoseSign1::verify_rfc8152_countersignature,
-            ),
-        ];
-        for (kind, list, verify) in kinds {
-            match list {
-                Err(_) => self
-                    .signatures
-                    .push(json!({ "kind": kind, "kid": null, "state": "unreadable" })),
-                Ok(list) => {
-                    for each in &list {
-                        self.signature(
-                            kind,
-                            detached,
-                            described!(each),
-                            |key, options| verify(message, each, key, options),
-                            None,
-                        );
-                    }
-                }
-            }
-        }
+        )?;
+        let target = CountersignTarget {
+            protected_bytes: &message.protected_header_bytes,
+            unprotected: &message.unprotected_header,
+            payload: message.payload.as_deref(),
+            is_detached: detached,
+            other_fields: vec![&message.signature],
+        };
+        self.countersignatures(&target, 0, Some(message))
     }
 
-    fn sign(&mut self, message: &CoseSign) {
+    fn sign(&mut self, message: &CoseSign) -> Result<(), Failure> {
         for each in &message.signatures {
             self.signature(
                 "COSE_Sign",
@@ -270,12 +625,304 @@ impl Run<'_> {
                         .verify_with_certificate_chain(each, anchors, options, chain)
                         .is_verified()
                 }),
-            );
+            )?;
+            let sig_target = CountersignTarget {
+                protected_bytes: &each.protected_header_bytes,
+                unprotected: &each.unprotected_header,
+                payload: Some(&each.signature),
+                is_detached: false,
+                other_fields: Vec::new(),
+            };
+            self.countersignatures(&sig_target, 0, None)?;
         }
+        let body_target = CountersignTarget {
+            protected_bytes: &message.protected_header_bytes,
+            unprotected: &message.unprotected_header,
+            payload: message.payload.as_deref(),
+            is_detached: message.is_detached(),
+            other_fields: Vec::new(),
+        };
+        self.countersignatures(&body_target, 0, None)
+    }
+
+    fn mac0(&mut self, message: &CoseMac0) -> Result<(), Failure> {
+        let detached = message.is_detached();
+        let kid = message.key_identifier().map(to_hex_lower);
+        if detached && self.payload.is_none() {
+            self.push_signature(json!({ "kind": "COSE_Mac0", "kid": kid, "state": "no-payload" }))?;
+        } else {
+            let aad = Cell::new(None);
+            let options = Mac0VerifyOptions {
+                detached_payload: if detached { self.payload } else { None },
+                external_aad: self.external_aad,
+                ..Default::default()
+            };
+            let checked: Vec<bool> = self
+                .keys
+                .iter()
+                .map(|entry| {
+                    let Some(key) = entry.as_ref().and_then(|k| k.secret.as_ref()) else {
+                        return false;
+                    };
+                    if key.key_type != KEY_TYPE_SYMMETRIC {
+                        return false;
+                    }
+                    if message.verify(key, &options).is_verified() {
+                        if options.external_aad.is_some() {
+                            aad.set(Some(true));
+                        }
+                        return true;
+                    }
+                    if options.external_aad.is_none() {
+                        return false;
+                    }
+                    let plain = Mac0VerifyOptions {
+                        external_aad: None,
+                        ..options.clone()
+                    };
+                    if message.verify(key, &plain).is_verified() {
+                        aad.set(aad.get().or(Some(false)));
+                        return true;
+                    }
+                    false
+                })
+                .collect();
+            self.push_signature(json!({
+                "kind": "COSE_Mac0", "kid": kid, "state": "checked",
+                "keys": checked, "certificate": "none", "trust": "none",
+                "aad": aad.get(),
+            }))?;
+        }
+        let target = CountersignTarget {
+            protected_bytes: &message.protected_header_bytes,
+            unprotected: &message.unprotected_header,
+            payload: message.payload.as_deref(),
+            is_detached: detached,
+            other_fields: vec![&message.tag],
+        };
+        self.countersignatures(&target, 0, None)
+    }
+
+    fn mac(&mut self, message: &CoseMac) -> Result<(), Failure> {
+        let detached = message.is_detached();
+        if detached && self.payload.is_none() {
+            self.push_signature(json!({ "kind": "COSE_Mac", "kid": null, "state": "no-payload" }))?;
+        } else {
+            let aad = Cell::new(None);
+            let checked: Vec<bool> = self
+                .keys
+                .iter()
+                .map(|entry| {
+                    let Some(key) = entry.as_ref().and_then(|k| k.secret.as_ref()) else {
+                        return false;
+                    };
+                    let options = MacVerifyOptions {
+                        detached_payload: if detached { self.payload } else { None },
+                        external_aad: self.external_aad,
+                        recipient_certificate: self.certificate_for(key),
+                        ..Default::default()
+                    };
+                    if message.verify(key, &options).is_verified() {
+                        if options.external_aad.is_some() {
+                            aad.set(Some(true));
+                        }
+                        return true;
+                    }
+                    if options.external_aad.is_none() {
+                        return false;
+                    }
+                    let plain = MacVerifyOptions {
+                        external_aad: None,
+                        ..options
+                    };
+                    if message.verify(key, &plain).is_verified() {
+                        aad.set(aad.get().or(Some(false)));
+                        return true;
+                    }
+                    false
+                })
+                .collect();
+            self.push_signature(json!({
+                "kind": "COSE_Mac", "kid": null, "state": "checked",
+                "keys": checked, "certificate": "none", "trust": "none",
+                "aad": aad.get(),
+            }))?;
+        }
+        let target = CountersignTarget {
+            protected_bytes: &message.protected_header_bytes,
+            unprotected: &message.unprotected_header,
+            payload: message.payload.as_deref(),
+            is_detached: detached,
+            other_fields: vec![&message.tag],
+        };
+        self.countersignatures(&target, 0, None)
+    }
+
+    fn encrypt0(&mut self, message: &CoseEncrypt0) -> Result<Option<Vec<u8>>, Failure> {
+        let detached = message.is_detached();
+        let kid = message.key_identifier().map(to_hex_lower);
+        let mut plaintext: Option<Vec<u8>> = None;
+        if !self.decrypt {
+            self.push_signature(
+                json!({ "kind": "COSE_Encrypt0", "kid": kid, "state": "not-decrypted" }),
+            )?;
+        } else if detached && self.payload.is_none() {
+            self.push_signature(
+                json!({ "kind": "COSE_Encrypt0", "kid": kid, "state": "no-payload" }),
+            )?;
+        } else {
+            let aad = Cell::new(None);
+            let options = DecryptOptions {
+                detached_ciphertext: if detached { self.payload } else { None },
+                external_aad: self.external_aad,
+                ..Default::default()
+            };
+            let mut checked = Vec::with_capacity(self.keys.len());
+            for entry in &self.keys {
+                let Some(key) = entry.as_ref().and_then(|k| k.secret.as_ref()) else {
+                    checked.push(false);
+                    continue;
+                };
+                if key.key_type != KEY_TYPE_SYMMETRIC {
+                    checked.push(false);
+                    continue;
+                }
+                match message.decrypt(key, &options) {
+                    Decryption::Decrypted { plaintext: pt } => {
+                        if options.external_aad.is_some() {
+                            aad.set(Some(true));
+                        }
+                        if plaintext.is_none() {
+                            plaintext = Some(pt);
+                        }
+                        checked.push(true);
+                    }
+                    Decryption::NotDecrypted { .. } => {
+                        if options.external_aad.is_some() {
+                            let plain = DecryptOptions {
+                                external_aad: None,
+                                ..options.clone()
+                            };
+                            if let Decryption::Decrypted { plaintext: pt } =
+                                message.decrypt(key, &plain)
+                            {
+                                aad.set(aad.get().or(Some(false)));
+                                if plaintext.is_none() {
+                                    plaintext = Some(pt);
+                                }
+                                checked.push(true);
+                                continue;
+                            }
+                        }
+                        checked.push(false);
+                    }
+                }
+            }
+            let hash = plaintext
+                .as_ref()
+                .map(|pt| to_hex_lower(&digest(DigestAlgorithm::Sha256, pt)));
+            self.push_signature(json!({
+                "kind": "COSE_Encrypt0", "kid": kid, "state": "checked",
+                "keys": checked, "certificate": "none", "trust": "none",
+                "aad": aad.get(), "plaintext": hash,
+            }))?;
+        }
+        let target = CountersignTarget {
+            protected_bytes: &message.protected_header_bytes,
+            unprotected: &message.unprotected_header,
+            payload: message.ciphertext.as_deref(),
+            is_detached: detached,
+            other_fields: Vec::new(),
+        };
+        self.countersignatures(&target, 0, None)?;
+        Ok(plaintext)
+    }
+
+    fn encrypt(&mut self, message: &CoseEncrypt) -> Result<Option<Vec<u8>>, Failure> {
+        let detached = message.is_detached();
+        let mut plaintext: Option<Vec<u8>> = None;
+        if !self.decrypt {
+            self.push_signature(
+                json!({ "kind": "COSE_Encrypt", "kid": null, "state": "not-decrypted" }),
+            )?;
+        } else if detached && self.payload.is_none() {
+            self.push_signature(
+                json!({ "kind": "COSE_Encrypt", "kid": null, "state": "no-payload" }),
+            )?;
+        } else {
+            let aad = Cell::new(None);
+            let mut checked = Vec::with_capacity(self.keys.len());
+            for entry in &self.keys {
+                let Some(key) = entry.as_ref().and_then(|k| k.secret.as_ref()) else {
+                    checked.push(false);
+                    continue;
+                };
+                let options = DecryptOptions {
+                    detached_ciphertext: if detached { self.payload } else { None },
+                    external_aad: self.external_aad,
+                    recipient_certificate: self.certificate_for(key),
+                    ..Default::default()
+                };
+                match message.decrypt(key, &options) {
+                    Decryption::Decrypted { plaintext: pt } => {
+                        if options.external_aad.is_some() {
+                            aad.set(Some(true));
+                        }
+                        if plaintext.is_none() {
+                            plaintext = Some(pt);
+                        }
+                        checked.push(true);
+                    }
+                    Decryption::NotDecrypted { .. } => {
+                        if options.external_aad.is_some() {
+                            let plain = DecryptOptions {
+                                external_aad: None,
+                                ..options
+                            };
+                            if let Decryption::Decrypted { plaintext: pt } =
+                                message.decrypt(key, &plain)
+                            {
+                                aad.set(aad.get().or(Some(false)));
+                                if plaintext.is_none() {
+                                    plaintext = Some(pt);
+                                }
+                                checked.push(true);
+                                continue;
+                            }
+                        }
+                        checked.push(false);
+                    }
+                }
+            }
+            let hash = plaintext
+                .as_ref()
+                .map(|pt| to_hex_lower(&digest(DigestAlgorithm::Sha256, pt)));
+            self.push_signature(json!({
+                "kind": "COSE_Encrypt", "kid": null, "state": "checked",
+                "keys": checked, "certificate": "none", "trust": "none",
+                "aad": aad.get(), "plaintext": hash,
+            }))?;
+        }
+        let target = CountersignTarget {
+            protected_bytes: &message.protected_header_bytes,
+            unprotected: &message.unprotected_header,
+            payload: message.ciphertext.as_deref(),
+            is_detached: detached,
+            other_fields: Vec::new(),
+        };
+        self.countersignatures(&target, 0, None)?;
+        Ok(plaintext)
     }
 
     /// Follows embedded CBOR. Only a limit is an error, because it need not be CBOR.
     fn embedded(&mut self, bytes: &[u8], depth: usize, content: bool) -> Result<(), Failure> {
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        self.embedded_bytes = self.embedded_bytes.saturating_add(bytes.len());
+        if self.embedded_bytes > MAX_EMBEDDED_BYTES {
+            return Err(limit("embedded CBOR exceeds 2 MiB in total"));
+        }
         match decode_with_options(bytes, &self.limits, false).map_err(Failure::from) {
             Ok(inner) => self.walk(&inner, depth + 1, content),
             Err(failure) if failure.limit => Err(failure),
@@ -295,7 +942,7 @@ impl Run<'_> {
         }
         match item {
             CborValue::Tag(tag, value) => {
-                self.tag(*tag, item);
+                let decrypted = self.tag(*tag, item)?;
                 match (tag, &**value) {
                     (24, CborValue::Bytes(bytes)) => self.embedded(bytes, depth + 1, content)?,
                     (17 | 18 | 97 | 98, CborValue::Array(items)) => {
@@ -304,6 +951,9 @@ impl Run<'_> {
                         }
                     }
                     _ => {}
+                }
+                if let Some(plaintext) = decrypted {
+                    self.embedded(&plaintext, depth + 2, true)?;
                 }
                 let message = matches!(tag, 16..=18 | 96..=98);
                 self.walk(value, depth + 1, content && !message && *tag != 24)
@@ -322,26 +972,60 @@ impl Run<'_> {
         }
     }
 
-    fn tag(&mut self, tag: u64, item: &CborValue) {
+    fn tag(&mut self, tag: u64, item: &CborValue) -> Result<Option<Vec<u8>>, Failure> {
         let limits = CoseParseLimits {
-            max_signatures: 256,
+            max_signatures: MAX_SIGNATURES,
             ..Default::default()
         };
         let unreadable = |kind: &str| json!({ "kind": kind, "kid": null, "state": "unreadable" });
         match tag {
-            44252 => self
-                .readings
-                .push(json!(render_tag(item, &UnitRegistry::default()).ok())),
+            44252 => {
+                if self.readings.len() >= MAX_READINGS {
+                    return Err(limit("more than 1,000 metrological readings"));
+                }
+                self.readings
+                    .push(json!(render_tag(item, &UnitRegistry::default()).ok()));
+            }
             18 => match CoseSign1::parse_cbor(item, &limits) {
-                Ok(message) => self.sign1(&message),
-                Err(_) => self.signatures.push(unreadable("COSE_Sign1")),
+                Ok(message) => self.sign1(&message)?,
+                Err(_) => self.push_signature(unreadable("COSE_Sign1"))?,
             },
-            98 => match CoseSign::parse_cbor(item, &limits) {
-                Ok(message) => self.sign(&message),
-                Err(_) => self.signatures.push(unreadable("COSE_Sign")),
+            98 => {
+                if let CborValue::Tag(_, inner) = item {
+                    if let CborValue::Array(fields) = &**inner {
+                        if let Some(CborValue::Array(signatures)) = fields.get(3) {
+                            if self.signatures.len().saturating_add(signatures.len())
+                                > MAX_SIGNATURES
+                            {
+                                return Err(limit("more than 256 signatures"));
+                            }
+                        }
+                    }
+                }
+                match CoseSign::parse_cbor(item, &limits) {
+                    Ok(message) => self.sign(&message)?,
+                    Err(_) => self.push_signature(unreadable("COSE_Sign"))?,
+                }
+            }
+            17 => match CoseMac0::parse_cbor_with_limits(item, &limits) {
+                Ok(message) => self.mac0(&message)?,
+                Err(_) => self.push_signature(unreadable("COSE_Mac0"))?,
+            },
+            97 => match CoseMac::parse_cbor(item, &limits) {
+                Ok(message) => self.mac(&message)?,
+                Err(_) => self.push_signature(unreadable("COSE_Mac"))?,
+            },
+            16 => match CoseEncrypt0::parse_cbor_with_limits(item, &limits) {
+                Ok(message) => return self.encrypt0(&message),
+                Err(_) => self.push_signature(unreadable("COSE_Encrypt0"))?,
+            },
+            96 => match CoseEncrypt::parse_cbor(item, &limits) {
+                Ok(message) => return self.encrypt(&message),
+                Err(_) => self.push_signature(unreadable("COSE_Encrypt"))?,
             },
             _ => {}
         }
+        Ok(None)
     }
 }
 
@@ -385,14 +1069,20 @@ fn answer(parts: &[&[u8]]) -> Result<Value, Failure> {
     let item = decode_with_options(document, &limits, false)?;
     let deterministic = decode_with_options(document, &limits, true).is_ok();
 
-    let keys: Vec<_> = keys.iter().map(|bytes| read_key(bytes)).collect();
+    let parsed_keys: Vec<_> = keys.iter().map(|bytes| read_key(bytes)).collect();
+    let key_errors: Vec<_> = parsed_keys
+        .iter()
+        .map(|key| key.as_ref().err().cloned())
+        .collect();
+    let anchors: Vec<_> = parsed_keys
+        .iter()
+        .filter_map(|key| key.as_ref().ok()?.anchor.clone())
+        .collect();
     let mut run = Run {
         limits,
         items: 0,
-        anchors: keys
-            .iter()
-            .filter_map(|key| key.as_ref().ok()?.1.clone())
-            .collect(),
+        embedded_bytes: 0,
+        anchors,
         payload: settings["detached"]
             .as_bool()
             .unwrap_or(false)
@@ -401,16 +1091,12 @@ fn answer(parts: &[&[u8]]) -> Result<Value, Failure> {
             .as_bool()
             .unwrap_or(false)
             .then_some(external_aad),
-        keys: Vec::new(),
+        decrypt: settings["decrypt"].as_bool().unwrap_or(false),
+        keys: parsed_keys.into_iter().map(Result::ok).collect(),
         at,
         readings: Vec::new(),
         signatures: Vec::new(),
     };
-    let key_errors: Vec<_> = keys.iter().map(|key| key.as_ref().err().cloned()).collect();
-    run.keys = keys
-        .into_iter()
-        .map(|key| key.ok().map(|(key, _)| key))
-        .collect();
     run.walk(&item, 0, false)?;
     Ok(json!({
         "deterministic": deterministic,
@@ -438,7 +1124,10 @@ pub unsafe extern "C" fn check(address: *const u8, length: usize) -> u64 {
     let mut rest = std::slice::from_raw_parts(address, length);
     let mut parts = Vec::new();
     while let Some((head, tail)) = rest.split_first_chunk::<4>() {
-        let (part, tail) = tail.split_at(u32::from_le_bytes(*head) as usize);
+        let Some((part, tail)) = tail.split_at_checked(u32::from_le_bytes(*head) as usize) else {
+            parts.clear();
+            break;
+        };
         parts.push(part);
         rest = tail;
     }

@@ -256,8 +256,9 @@
                         <div id="detached" hidden>
                             <label
                                 for="payloadFile"
-                                data-de="Externe Nutzdaten · Originaldatei für alle Signaturen mit separaten Nutzdaten"
-                                >Detached payload · original binary file for all detached signatures</label
+                                data-de="Externe Nutzdaten · Originaldatei für alle Signaturen, MACs oder verschlüsselten Nachrichten mit separaten Nutzdaten"
+                                >Detached payload · original binary file for all detached signatures, MACs or
+                                ciphertexts</label
                             >
                             <input type="file" id="payloadFile" />
                             <button
@@ -271,14 +272,23 @@
                             </button>
                             <div id="payloadStatus" role="status"></div>
                         </div>
+                        <div id="decryptOption" class="time-field" hidden>
+                            <label class="option">
+                                <input type="checkbox" id="decryptEncrypted" />
+                                <span data-de="Verschlüsselte Nachrichten entschlüsseln (COSE_Encrypt0 / COSE_Encrypt)"
+                                    >Decrypt encrypted messages (COSE_Encrypt0 / COSE_Encrypt)</span
+                                >
+                            </label>
+                        </div>
                         <label for="verifyKey">
                             <span data-de="Prüfschlüssel">Verification keys</span>
                             <span
                                 class="unit-note"
-                                data-de="— COSE_Key oder X.509-Zertifikat (PEM oder DER als Hexadezimaltext oder Base64). Geben Sie je Zeile einen Schlüssel an, etwa für Signatur und Gegensignatur. Bei Nachrichten mit Zertifikatskette dient ein Zertifikat auch als Vertrauensanker."
-                                >— a COSE_Key, or an X.509 certificate (PEM, or DER as hexadecimal or Base64); several
-                                one per line, such as a signer's and a countersigner's. A certificate also serves as the
-                                trust anchor for messages that carry a chain.</span
+                                data-de="— COSE_Key (öffentlich, symmetrisch oder privat für MAC/Entschlüsselung) oder X.509-Zertifikat (PEM oder DER als Hexadezimaltext oder Base64). Geben Sie je Zeile einen Schlüssel an, etwa für Signatur und Gegensignatur. Bei Nachrichten mit Zertifikatskette dient ein Zertifikat auch als Vertrauensanker."
+                                >— a COSE_Key (public, symmetric, or private for MAC/decryption), or an X.509
+                                certificate (PEM, or DER as hexadecimal or Base64); several one per line, such as a
+                                signer's and a countersigner's. A certificate also serves as the trust anchor for
+                                messages that carry a chain.</span
                             >
                         </label>
                         <textarea
@@ -468,6 +478,7 @@
         <footer class="site-footer">
             <div class="wrap">
                 <p>
+                    Metrological CBOR Validator <span id="appVersion"></span> ·
                     <span data-de="Basiert auf">Built on</span>
                     <a href="https://www.npmjs.com/package/@vanaheimr/metrological-cbor" rel="noopener"
                         >@vanaheimr/metrological&#8209;cbor</a

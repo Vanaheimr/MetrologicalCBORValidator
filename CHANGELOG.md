@@ -28,14 +28,18 @@ The entries compare with the state of 2026-12-22.
 - A [guide to hosting the page](docs/deployment.md) with settings for nginx,
   Apache and Caddy. `scripts/check-host.mjs` checks a server.
 
-- COSE_Mac0, COSE_Mac, COSE_Encrypt0 and COSE_Encrypt messages get a warning
-  that they are not checked (`WARN_COSE_NOT_CHECKED`). So do arrays that look
-  like a COSE message without its tag (`WARN_COSE_UNTAGGED`).
-- Countersignatures the page cannot verify are listed as unchecked. These are
-  abbreviated ones and those on a COSE_Sign message, on one of its signatures
-  or on another countersignature. Before, the page did not mention them.
-- A countersignature that carries `x5chain` is checked against its certificate.
-  The chain is not validated, so its trust stays unchecked.
+- `COSE_Mac0` and `COSE_Mac` messages are verified with supplied symmetric or
+  private recipient keys (including detached payloads and `external_aad`), and
+  `COSE_Encrypt0` and `COSE_Encrypt` messages can optionally be decrypted in the
+  browser and their decrypted CBOR inspected recursively. Arrays that look like
+  a COSE message without its tag get the warning `WARN_COSE_UNTAGGED`.
+- Full and abbreviated countersignatures (RFC 9338 labels 11 & 12 and RFC 8152
+  labels 7 & 9) are verified on `COSE_Sign1`, `COSE_Sign`, individual
+  `COSE_Signature` items, nested countersignatures, `COSE_Mac0`, `COSE_Mac`,
+  `COSE_Encrypt0` and `COSE_Encrypt`.
+- Certificate chains (`x5chain`) carried by countersignatures are validated
+  against supplied trust anchors (including chosen validation time and RFC 9360
+  protection warnings), in both the validator and the second opinion.
 - `index.html` has a Content Security Policy that refuses every connection of
   the page to other hosts and every upload. The README names the header that
   covers the worker as well.

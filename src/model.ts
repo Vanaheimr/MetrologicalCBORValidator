@@ -24,6 +24,8 @@ export interface ValidationRequest {
     second?: string | null;
     // Milliseconds since 1970 at which certificate chains have to be valid. Now, if absent.
     validationTime?: number | null;
+    // Whether to attempt decryption of COSE_Encrypt0 / COSE_Encrypt with supplied keys.
+    decrypt?: boolean;
     detect: boolean;
     maxDepth: number;
     maxKiB: number;
@@ -54,6 +56,8 @@ export interface Signature {
     path: string;
     title: Message;
     lines: Check[];
+    // Distinguishes signatures from MACs and encrypted envelopes (only signatures count for charging sessions).
+    role?: 'signature' | 'mac' | 'encrypt';
     trust?: 'trusted' | 'failed' | 'unchecked';
     trustFailure?: boolean;
     detached?: boolean;

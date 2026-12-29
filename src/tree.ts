@@ -23,6 +23,7 @@ import { markRange } from './inspector.ts';
 interface TreeContext {
     state: { count: number; truncated: boolean; embedded: Embedded; locations: Locations };
     strict: boolean;
+    decrypted?: boolean;
     role?: string;
     roles?: string[];
     listOf?: string[];
@@ -150,7 +151,7 @@ function keyElement(key: CborValue, ctx: TreeContext) {
         if (name) parts.push(badge(name, 'badge-role'));
     }
 
-    markRange(parts[0], ctx.state.locations.get(key));
+    if (!ctx.decrypted) markRange(parts[0], ctx.state.locations.get(key));
     parts.push(h('span', 'colon', ':'));
     return parts;
 }
@@ -253,9 +254,11 @@ function renderBytes(value: Extract<CborValue, { type: 'bytes' }>, ctx: TreeCont
 
     const inner = ctx.state.embedded.get(value);
     if (inner) {
+        const decrypted = ctx.decrypted || ctx.role === 'ciphertext';
         const child = renderNode(inner, {
             state: ctx.state,
-            strict: ctx.strict && ctx.role !== 'payload',
+            strict: ctx.strict && ctx.role !== 'payload' && !decrypted,
+            decrypted,
             headerMap: ctx.role === 'protected',
         });
         if (child) {
@@ -265,11 +268,20 @@ function renderBytes(value: Extract<CborValue, { type: 'bytes' }>, ctx: TreeCont
                     chip('bytes', 'chip-type'),
                     size,
                     roleBadge,
-                    badge('contains CBOR', 'badge-info'),
+                    badge(decrypted ? msg('decrypted CBOR', 'entschlüsseltes CBOR') : 'contains CBOR', 'badge-info'),
                     h('span', 'bytes-preview', shortHex(hex)),
                 ],
                 [],
-                [h('div', 'decoded-caption', msg('decoded content:', 'Dekodierter Inhalt')), child]
+                [
+                    h(
+                        'div',
+                        'decoded-caption',
+                        decrypted
+                            ? msg('decrypted content:', 'Entschlüsselter Inhalt')
+                            : msg('decoded content:', 'Dekodierter Inhalt')
+                    ),
+                    child,
+                ]
             );
         }
     }
@@ -297,7 +309,7 @@ function renderNode(value: CborValue, ctx: TreeContext): HTMLElement | null {
     }
     state.count++;
     const node = buildNode(value, ctx);
-    markRange(node.matches('details') ? node.firstElementChild : node, state.locations.get(value));
+    if (!ctx.decrypted) markRange(node.matches('details') ? node.firstElementChild : node, state.locations.get(value));
     return node;
 }
 
@@ -316,12 +328,26 @@ function buildNode(value: CborValue, ctx: TreeContext) {
         case 'bool':
             return leafNode(ctx, [chip('bool', 'chip-type'), h('span', 'scalar mono kw', String(value.value))]);
 
-        case 'null':
-            return leafNode(
-                ctx,
-                [chip('null', 'chip-type'), h('span', 'scalar mono kw', 'null')],
-                [ctx.role === 'payload' ? badge('detached payload', 'badge-warn') : null]
-            );
+        case 'null': {
+            const inner = ctx.role === 'ciphertext' ? state.embedded.get(value) : undefined;
+            const note =
+                ctx.role === 'payload'
+                    ? badge('detached payload', 'badge-warn')
+                    : ctx.role === 'ciphertext'
+                      ? badge(msg('detached ciphertext', 'externer Geheimtext'), 'badge-warn')
+                      : null;
+            if (inner) {
+                const child = renderNode(inner, { state, strict: false, decrypted: true });
+                if (child)
+                    return containerNode(
+                        ctx,
+                        [chip('null', 'chip-type'), h('span', 'scalar mono kw', 'null')],
+                        [note, badge(msg('decrypted CBOR', 'entschlüsseltes CBOR'), 'badge-info')],
+                        [h('div', 'decoded-caption', msg('decrypted content:', 'Entschlüsselter Inhalt')), child]
+                    );
+            }
+            return leafNode(ctx, [chip('null', 'chip-type'), h('span', 'scalar mono kw', 'null')], [note]);
+        }
 
         case 'undefined':
             return leafNode(ctx, [chip('undefined', 'chip-type'), h('span', 'scalar mono kw', 'undefined')]);
@@ -340,7 +366,7 @@ function buildNode(value: CborValue, ctx: TreeContext) {
         case 'array': {
             const children = value.items
                 .map((item, index) => {
-                    const childCtx: TreeContext = { state, strict };
+                    const childCtx: TreeContext = { state, strict, decrypted: ctx.decrypted };
                     if (ctx.listOf) childCtx.roles = ctx.listOf;
                     const role = ctx.roles?.[index];
                     if (role) {
@@ -388,7 +414,12 @@ function buildNode(value: CborValue, ctx: TreeContext) {
                         state.truncated = true;
                         return null;
                     }
-                    const childCtx: TreeContext = { state, strict, label: keyElement(key, ctx) };
+                    const childCtx: TreeContext = {
+                        state,
+                        strict,
+                        decrypted: ctx.decrypted,
+                        label: keyElement(key, ctx),
+                    };
 
                     if (
                         ctx.uncertaintyMap &&
@@ -455,7 +486,7 @@ function buildNode(value: CborValue, ctx: TreeContext) {
             if (name && tagNumber !== 44252)
                 badges.push(badge(name, COSE_TAGS[tagNumber] ? 'badge-cose' : 'badge-info'));
 
-            const childCtx: TreeContext = { state, strict };
+            const childCtx: TreeContext = { state, strict, decrypted: ctx.decrypted };
 
             if (tagNumber === 44252) {
                 badges.push(badge('Metrological value', 'badge-mcbor'));

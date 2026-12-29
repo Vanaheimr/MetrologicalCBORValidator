@@ -17,7 +17,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { rootCertificates } from 'node:tls';
 import { bytesToHex, hexToBytes, jsonTextToMcbor } from '@vanaheimr/metrological-cbor';
-import { CoseSign, CoseSign1, CoseKey, CoseCurves, CoseAlgorithms } from '@vanaheimr/cose';
+import { CoseSign, CoseSign1, CoseMac0, CoseEncrypt0, CoseKey, CoseCurves, CoseAlgorithms } from '@vanaheimr/cose';
 import { signedRecord, publicKeys } from './fixtures/signed-record.mjs';
 import { smallOrderSignature } from './fixtures/small-order-signature.mjs';
 import { assertCurrentReport } from './report-schema.mjs';
@@ -87,9 +87,11 @@ test.describe('page', () => {
         await expect(results(page)).toBeHidden();
     });
 
-    test('names the library versions it was built with', async ({ page }) => {
+    test('names the validator and library versions it was built with', async ({ page }) => {
+        const app = require('../package.json').version;
         const mcbor = require('@vanaheimr/metrological-cbor/package.json').version;
         const cose = require('@vanaheimr/cose/package.json').version;
+        await expect(page.locator('#appVersion')).toHaveText(`v${app}`);
         await expect(page.locator('#mcborVersion')).toHaveText(`v${mcbor}`);
         await expect(page.locator('#coseVersion')).toHaveText(`v${cose}`);
     });
@@ -752,24 +754,47 @@ test.describe('CBOR → JSON', () => {
         await expect(page.locator('#sigMeta')).not.toContainText('verified');
     });
 
-    test('names COSE messages it does not check and shows where they are', async ({ page }) => {
-        // [COSE_Mac0, 1] with an HMAC 256/256 header and an empty map as its payload.
-        const tag = '00'.repeat(32);
-        await input(page).fill(`82D18443A10105A041A05820${tag}01`);
+    test('verifies COSE_Mac0 and optionally decrypts COSE_Encrypt0 with second opinion handover', async ({ page }) => {
+        const hmacKey = CoseKey.fromSymmetricKey(new Uint8Array(32).fill(1), { algorithm: CoseAlgorithms.HMAC256_256 });
+        const mac0 = CoseMac0.create(hexToBytes(README.fiveMilliampere), hmacKey);
+        await input(page).fill(bytesToHex(mac0.toBytes()));
         await expect(status(page)).toHaveClass(/\bwarn\b/);
-        await expect(status(page)).toContainText('COSE_Mac0 not checked');
-        const notice = page.locator('#notices .notice');
-        await expect(notice).toHaveCount(1);
-        await expect(notice).toContainText('does not verify authentication tags');
-        await notice.locator('.byte-jump').click();
-        await expect(page.locator('#hexOut [data-byte="1"]')).toBeFocused();
-        const report = JSON.parse((await download(page, 'exportReport')).data);
-        expect(report.diagnostics).toMatchObject([
-            { severity: 'warning', code: 'WARN_COSE_NOT_CHECKED', path: '$[0]', byteOffset: 1 },
-        ]);
+        await expect(status(page)).toContainText('1 MAC not checked');
+        await verifyKey(page).fill(bytesToHex(hmacKey.toBytes()));
+        await expect(status(page)).toHaveClass(/\bok\b/);
+        await expect(status(page)).toContainText('1 MAC verified');
+        await expect(readingTexts(page)).toHaveText(['5.0 mA']);
+        await expect(signatures(page)).toContainText('RFC 9052, §8.2');
+
+        // COSE_Encrypt0 stays encrypted until decryption is explicitly enabled.
+        const encKey = CoseKey.fromSymmetricKey(new Uint8Array(16).fill(5), { algorithm: CoseAlgorithms.A128GCM });
+        const enc0 = CoseEncrypt0.encrypt(hexToBytes(README.fiveMilliampere), encKey, {
+            iv: new Uint8Array(12).fill(6),
+        });
+        await input(page).fill(bytesToHex(enc0.toBytes()));
+        await verifyKey(page).fill(bytesToHex(encKey.toBytes()));
+        await expect(status(page)).toHaveClass(/\bwarn\b/);
+        await expect(page.locator('#decryptOption')).toBeVisible();
+        await expect(page.locator('#readingsPanel')).toBeHidden();
+        const lockedReport = JSON.parse((await download(page, 'exportReport')).data);
+        assertCurrentReport(lockedReport);
+        expect(lockedReport.diagnostics).toMatchObject([{ severity: 'warning', code: 'WARN_COSE_NOT_CHECKED' }]);
+
+        await page.locator('#decryptEncrypted').check();
+        await expect(status(page)).toHaveClass(/\bok\b/);
+        await expect(status(page)).toContainText('1 decrypted');
+        await expect(readingTexts(page)).toHaveText(['5.0 mA']);
+        await expect(page.locator('#tree')).toContainText('decrypted content:');
+
         await page.locator('#language').selectOption('de');
-        await expect(notice).toContainText('Diese Seite prüft keine Authentifizierungscodes.');
-        await expect(status(page)).toContainText('COSE_Mac0 nicht geprüft');
+        await expect(status(page)).toContainText('1 entschlüsselt');
+        await expect(page.locator('#tree')).toContainText('Entschlüsselter Inhalt');
+        await page.locator('#language').selectOption('en');
+
+        const [opinion] = await Promise.all([page.waitForEvent('popup'), page.locator('#secondOpinion').click()]);
+        await expect(opinion.locator('#decryptEncrypted')).toBeChecked();
+        await expect(status(opinion)).toHaveClass(/\bok\b/);
+        await expect(status(opinion)).toContainText('Both programs agree');
 
         await input(page).fill('01');
         await expect(status(page)).toHaveClass(/\bok\b/);
@@ -1669,9 +1694,11 @@ test.describe('second opinion', () => {
     };
 
     test('takes the document and its keys from the validator and agrees with it', async ({ page }) => {
+        const app = require('../package.json').version;
         await expect(page.locator('#secondOpinion')).toBeHidden();
         await page.getByRole('button', { name: 'Signed transaction' }).click();
         const opinion = await openOpinion(page);
+        await expect(opinion.locator('#appVersion')).toHaveText(`v${app}`);
         await expect(status(opinion)).toHaveText(/Both programs agree on all 8 results \(2 readings, 4 signatures\)/);
         await expect(status(opinion)).toHaveClass(/ok/);
         await expect(opinion.locator('#handoverNote')).toHaveText('Taken from the validator · 713 bytes');

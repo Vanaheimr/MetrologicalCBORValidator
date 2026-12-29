@@ -139,12 +139,18 @@ function decodeVerdict(
         };
     if (failedEntry) {
         const failure = failedEntry.lines.find((line) => line.kind === 'error')?.text ?? failedEntry.title;
-        const reason = failedEntry.trustFailure ? 'certificate trust failed' : 'a signature does not verify';
+        const reason = failedEntry.trustFailure
+            ? msg('certificate trust failed', 'das Zertifikat ist nicht vertrauenswürdig')
+            : failedEntry.role === 'mac'
+              ? msg('a MAC does not verify', 'ein MAC ist ungültig')
+              : failedEntry.role === 'encrypt'
+                ? msg('decryption failed', 'die Entschlüsselung ist fehlgeschlagen')
+                : msg('a signature does not verify', 'eine Signatur ist ungültig');
         return {
             kind: 'error',
             message: msg(
-                `Well-formed CBOR, but ${reason} — ${failedEntry.path}: ${failure.en}`,
-                `Syntaktisch gültiges CBOR, aber ${failedEntry.trustFailure ? 'das Zertifikat ist nicht vertrauenswürdig' : 'eine Signatur ist ungültig'} — ${failedEntry.path}: ${failure.de}`
+                `Well-formed CBOR, but ${reason.en} — ${failedEntry.path}: ${failure.en}`,
+                `Syntaktisch gültiges CBOR, aber ${reason.de} — ${failedEntry.path}: ${failure.de}`
             ),
         };
     }
@@ -219,16 +225,16 @@ function readSecond(
     validateFileSize(input.bytes.length, maxKiB);
     const { value, bytes } = input;
     const strict = !input.strictError;
-    const { embedded, content } = inspectDocument(value, maxDepth, COSE_TAGS);
+    const { embedded, content, inspectDecrypted } = inspectDocument(value, maxDepth, COSE_TAGS);
     const locations = locateBytes(bytes, value, embedded);
-    const readings = collectReadings(value, strict, content, locations);
     const { signatures, notices, verification } = collectSignatures(
         value,
         // The external data may belong to the other document alone.
-        { ...evidence, payload: null, aadCovered: true },
+        { ...evidence, payload: null, aadCovered: true, inspectDecrypted },
         content,
         locations
     );
+    const readings = collectReadings(value, strict, content, locations);
     const verdict = decodeVerdict(input, readings, signatures, notices, verification);
     return { value, strict, content, locations, signatures, verification, verdict };
 }
@@ -250,6 +256,7 @@ export function analyze({
     externalAad = null,
     second,
     validationTime,
+    decrypt = false,
 }: ValidationRequest): ValidationResponse {
     if (binary) validateFileSize(binary.length, maxKiB);
     if (payload) validateFileSize(payload.length, maxKiB);
@@ -268,10 +275,9 @@ export function analyze({
 
     const { value, bytes } = input;
     const strict = !input.strictError;
-    const { embedded, content } = inspectDocument(value, maxDepth, COSE_TAGS);
+    const { embedded, content, inspectDecrypted } = inspectDocument(value, maxDepth, COSE_TAGS);
     const locations = locateBytes(bytes, value, embedded);
-    const readings = collectReadings(value, strict, content, locations);
-    const evidence: Evidence = { keyText, payload, externalAad, time, aadCovered: false };
+    const evidence: Evidence = { keyText, payload, externalAad, time, aadCovered: false, decrypt, inspectDecrypted };
     const other = decode && second?.trim() ? readSecond(second, evidence, maxDepth, maxKiB) : null;
     const { signatures, notices, verification } = collectSignatures(
         value,
@@ -279,6 +285,7 @@ export function analyze({
         content,
         locations
     );
+    const readings = collectReadings(value, strict, content, locations);
     const diagnostics: Diagnostic[] = [];
     for (const reading of readings) if (!reading.ok) diagnostics.push(reading.diagnostic);
     for (const entry of signatures) if (entry.diagnostic) diagnostics.push(entry.diagnostic);

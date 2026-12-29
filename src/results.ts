@@ -165,7 +165,13 @@ function renderSignatures(signatures: Signature[], verification: VerificationInf
         );
     else keyStatus.replaceChildren();
 
-    const count = signatureCount(signatures.length);
+    const hasNonSignature = signatures.some((entry) => entry.role && entry.role !== 'signature');
+    const count = hasNonSignature
+        ? msg(
+              `${signatures.length} COSE check${signatures.length === 1 ? '' : 's'}`,
+              `${signatures.length} COSE-Prüfung${signatures.length === 1 ? '' : 'en'}`
+          )
+        : signatureCount(signatures.length);
     const summary = signatureSummary(signatures, true);
     setText(
         $('sigMeta'),
@@ -245,6 +251,7 @@ export function showResults(result: ValidationResult, options?: InspectOptions) 
     $('downloadCbor').hidden = false;
     $('downloadCbor').onclick = () => download('document.cbor', result.bytes, 'application/cbor');
     $('detached').hidden = !signatures.some((entry) => entry.detached);
+    $('decryptOption').hidden = !signatures.some((entry) => entry.role === 'encrypt');
 
     renderNotices(result.notices, jump);
     renderSession(result.session);

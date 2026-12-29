@@ -42,8 +42,11 @@ security issues, not merely bugs:
 - It does not check revocation. It validates certificates at the current time
   or at the time you choose, and it cannot tell when a message was signed. A
   chain leads only to the certificates you supply.
-- It does not verify MACs, decrypt messages or verify every kind of
-  countersignature. It says so with a warning.
+- MAC verification (`COSE_Mac0`, `COSE_Mac`) and optional decryption
+  (`COSE_Encrypt0`, `COSE_Encrypt`) require secret keys and stay local in the
+  browser; they prove integrity only to holders of the key, not sender origin
+  to a third party. Untagged COSE-like arrays are not verified and get a
+  warning.
 - A second opinion uncovers errors in one of the two programs. It does not
   protect against a changed page, which could fake both results.
 - Whoever serves the page can change it. Build it yourself or use a host you

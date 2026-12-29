@@ -3,7 +3,23 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { bytesToHex, encode, cbor, hexToBytes } from '@vanaheimr/metrological-cbor';
-import { CoseAlgorithms, CoseCurves, CoseKey, CoseSign, CoseSign1 } from '@vanaheimr/cose';
+import {
+    CoseAlgorithms,
+    CoseCurves,
+    CoseEncrypt,
+    CoseEncrypt0,
+    CoseHeaders,
+    CoseKey,
+    CoseMac,
+    CoseMac0,
+    CoseRecipient,
+    CoseSign,
+    CoseSign1,
+    CoseSignature,
+    label,
+    signWith,
+} from '@vanaheimr/cose';
+import { toBeCountersigned } from '../src/cose-countersign.ts';
 import { buildExamples } from '../src/examples.ts';
 import { askRust, askTypeScript, compare, opinion } from '../src/opinion.ts';
 import { readVerificationKey } from '../src/signatures.ts';
@@ -129,11 +145,22 @@ test('several signers and countersignatures are judged alike', () => {
     agreed(result, 'ok', 'confirmed by key 2');
     assert.equal(result.rows.at(-2).rust.en, 'confirmed by key 1, matches its own certificate, certificate trusted');
     assert.equal(result.keys.length, 2);
-    // The validator does not validate the chain of a countersignature, so neither is asked.
+    // Countersignature certificate chains are validated by both programs.
+    // withCountersignature carries x5chain in its unprotected header, so the validator warns (RFC 9360).
     agreed(
         ask(withCountersignature(certified).toBytes(), { keyText: operator }),
         'warn',
         'matches its own certificate'
+    );
+    agreed(
+        ask(withCountersignature(certified).toBytes(), both),
+        'warn',
+        'confirmed by key 1, matches its own certificate, certificate trusted'
+    );
+    agreed(
+        ask(withCountersignature(certified).toBytes(), { ...both, validationTime: Date.UTC(2040, 0, 1) }),
+        'error',
+        'confirmed by key 1, matches its own certificate, certificate not trusted'
     );
     agreed(ask(withCountersignature(certified, { chain: false }).toBytes()), 'warn', 'not checked, no key');
     agreed(
@@ -251,6 +278,126 @@ test('the Rust program keeps the limits on its own', () => {
     const many = encode(cbor.tag(24n, cbor.bytes(encode(cbor.array(Array(9_000).fill(cbor.int(1)))))));
     const twice = encode(cbor.array([many, many].map((bytes) => cbor.tag(24n, cbor.bytes(bytes)))));
     assert.equal(askRust(rust, { ...question, document: twice, maxDepth: 20 }).limit, true);
+    let embedded = encode(cbor.bytes(new Uint8Array(600 * 1024)));
+    for (let i = 0; i < 4; i++) embedded = wrap(embedded);
+    const oversizedEmbedded = askRust(rust, { ...question, document: embedded, maxDepth: 20 });
+    assert.equal(oversizedEmbedded.limit, true);
+    assert.match(oversizedEmbedded.error, /2 MiB/);
+    const reading = cbor.tag(44252n, cbor.array([cbor.int(1), cbor.int(1)]));
+    const tooManyReadings = askRust(rust, {
+        ...question,
+        document: encode(cbor.array(Array(1_001).fill(reading))),
+        maxDepth: 20,
+    });
+    assert.equal(tooManyReadings.limit, true);
+    assert.match(tooManyReadings.error, /1,000/);
+    const signed = cbor.tag(18n, cbor.array([]));
+    const tooManySignatures = askRust(rust, {
+        ...question,
+        document: encode(cbor.array(Array(257).fill(signed))),
+        maxDepth: 20,
+    });
+    assert.equal(tooManySignatures.limit, true);
+    assert.match(tooManySignatures.error, /256/);
+});
+
+test('countersignatures on COSE_Sign, nested, abbreviated, MAC and optional decryption agree in TS and Rust', () => {
+    const signTarget = (target, key, { rfc8152 = false, abbreviated = false } = {}) => {
+        const prot = abbreviated ? null : CoseHeaders.create(key.algorithm).toProtectedBytes();
+        const tbs = toBeCountersigned(target, prot, null, target.payload, rfc8152);
+        const sig = signWith(key.algorithm, key.curve, tbs, key.signingKey(key.algorithm));
+        return abbreviated ? cbor.bytes(sig) : new CoseSignature(prot, CoseHeaders.empty, sig).toCbor();
+    };
+    const counterKey = CoseKey.fromPrivateScalar(CoseCurves.P256, new Uint8Array(32).fill(7), {
+        algorithm: CoseAlgorithms.ESP256,
+    });
+    const counterPub = hexKey(counterKey.publicKey());
+    const operator = hexKey(secondSigner.publicKey());
+    const readingBytes = hexToBytes('D9ACDC83C4822018320422');
+
+    // Abbreviated countersignature (label 12) + nested countersignature on COSE_Sign1.
+    const signed = CoseSign1.sign(readingBytes, secondSigner);
+    const sign1Target = {
+        protectedHeaderBytes: signed.protectedHeaderBytes,
+        unprotectedHeader: signed.unprotectedHeader,
+        payload: signed.payload,
+        isDetached: false,
+        otherFields: [signed.signature],
+        what: 'COSE_Sign1',
+    };
+    const withAbbr = withHeader(signed, 12, signTarget(sign1Target, counterKey, { abbreviated: true }));
+    agreed(ask(withAbbr.toBytes(), { keyText: `${operator}\n${counterPub}` }), 'ok', 'confirmed by key 2');
+
+    const firstCs = CoseSignature.parse(signTarget(sign1Target, counterKey));
+    const nestedTarget = {
+        protectedHeaderBytes: firstCs.protectedHeaderBytes,
+        unprotectedHeader: firstCs.unprotectedHeader,
+        payload: firstCs.signature,
+        isDetached: false,
+        otherFields: [],
+        what: 'countersignature',
+    };
+    const wrapped = new CoseSignature(
+        firstCs.protectedHeaderBytes,
+        firstCs.unprotectedHeader.set(label(11), signTarget(nestedTarget, counterKey)),
+        firstCs.signature
+    );
+    agreed(
+        ask(withHeader(signed, 11, wrapped.toCbor()).toBytes(), { keyText: `${operator}\n${counterPub}` }),
+        'ok',
+        'confirmed by key 2'
+    );
+
+    // Countersignature on COSE_Sign body and individual COSE_Signature.
+    const multi = CoseSign.sign(readingBytes, secondSigner);
+    const bodyTarget = {
+        protectedHeaderBytes: multi.protectedHeaderBytes,
+        unprotectedHeader: multi.unprotectedHeader,
+        payload: multi.payload,
+        isDetached: false,
+        otherFields: [],
+        what: 'COSE_Sign',
+    };
+    agreed(
+        ask(signWithHeader(multi, 'body', 11, signTarget(bodyTarget, counterKey)).toBytes(), {
+            keyText: `${operator}\n${counterPub}`,
+        }),
+        'ok',
+        'confirmed by key 2'
+    );
+
+    // COSE_Mac0 and COSE_Mac.
+    const hmacKey = CoseKey.fromSymmetricKey(new Uint8Array(32).fill(1), { algorithm: CoseAlgorithms.HMAC256_256 });
+    const mac0 = CoseMac0.create(readingBytes, hmacKey);
+    agreed(ask(mac0.toBytes(), { keyText: hexKey(hmacKey) }), 'ok', 'confirmed by key 1');
+
+    const kek = CoseKey.fromSymmetricKey(new Uint8Array(16).fill(3), { algorithm: CoseAlgorithms.A128KW });
+    const mac = CoseMac.create(readingBytes, hmacKey, [CoseRecipient.keyWrap(hmacKey.k, kek)]);
+    agreed(ask(mac.toBytes(), { keyText: hexKey(kek) }), 'ok', 'confirmed by key 1');
+
+    // COSE_Encrypt0 (disabled -> not decrypted, enabled -> decrypted + inner reading & signature agreed).
+    const encKey = CoseKey.fromSymmetricKey(new Uint8Array(16).fill(5), { algorithm: CoseAlgorithms.A128GCM });
+    const enc0 = CoseEncrypt0.encrypt(signed.toBytes(), encKey, { iv: new Uint8Array(12).fill(6) });
+    agreed(ask(enc0.toBytes(), { keyText: hexKey(encKey), decrypt: false }), 'warn', 'not decrypted');
+    const decrypted = ask(enc0.toBytes(), { keyText: `${hexKey(encKey)}\n${operator}`, decrypt: true });
+    assert.deepEqual(
+        decrypted.rows.filter((row) => !row.agree),
+        []
+    );
+    assert.equal(decrypted.kind, 'ok');
+    assert.equal(last(decrypted).typescript.en, 'confirmed by key 2');
+
+    // COSE_Encrypt with ECDH-ES recipient.
+    const recipientPriv = CoseKey.fromPrivateScalar(CoseCurves.P256, new Uint8Array(32).fill(11));
+    const eph = CoseKey.fromPrivateScalar(CoseCurves.P256, new Uint8Array(32).fill(12));
+    const { recipient, contentKey } = CoseRecipient.ecdhDirect(recipientPriv.publicKey(), eph, CoseAlgorithms.A128GCM);
+    const enc = CoseEncrypt.encrypt(readingBytes, contentKey, [recipient], { iv: new Uint8Array(12).fill(7) });
+    const encResult = ask(enc.toBytes(), { keyText: hexKey(recipientPriv), decrypt: true });
+    assert.deepEqual(
+        encResult.rows.filter((row) => !row.agree),
+        []
+    );
+    assert.equal(encResult.kind, 'ok');
 });
 
 test('a program that stops counts as a disagreement, never as consent', () => {

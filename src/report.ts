@@ -84,11 +84,18 @@ export function validationReport(context: ReportContext, result: ValidationRespo
 }
 
 export function signatureSummary(signatures: Signature[], compact = false) {
-    const verified = signatures.filter(isVerified).length;
+    const isSig = (entry: Signature) => !entry.role || entry.role === 'signature';
+    const isMac = (entry: Signature) => entry.role === 'mac';
+    const isEnc = (entry: Signature) => entry.role === 'encrypt';
+    const verified = signatures.filter((entry) => isSig(entry) && isVerified(entry)).length;
+    const macVerified = signatures.filter((entry) => isMac(entry) && isVerified(entry)).length;
+    const decrypted = signatures.filter((entry) => isEnc(entry) && isVerified(entry)).length;
     const trusted = signatures.filter((entry) => entry.trust === 'trusted').length;
     const unchecked = signatures.filter((entry) => entry.trust === 'unchecked' && !isFailed(entry)).length;
     const failures = signatures.filter(isFailed).length;
-    const pending = signatures.filter(isUnchecked).length;
+    const pendingSig = signatures.filter((entry) => isSig(entry) && isUnchecked(entry)).length;
+    const pendingMac = signatures.filter((entry) => isMac(entry) && isUnchecked(entry)).length;
+    const pendingEnc = signatures.filter((entry) => isEnc(entry) && isUnchecked(entry)).length;
     const unprotected = signatures.filter(
         (entry) => !isFailed(entry) && entry.lines.some((line) => line.code === CERTIFICATE_UNPROTECTED)
     ).length;
@@ -96,24 +103,32 @@ export function signatureSummary(signatures: Signature[], compact = false) {
     const uncovered = signatures.some((entry) => entry.lines.some((line) => line.code === AAD_NOT_COVERED));
     const en = [
         verified && (compact ? `${verified} verified` : `${verified} signature${verified === 1 ? '' : 's'} verified`),
+        macVerified && `${macVerified} MAC${macVerified === 1 ? '' : 's'} verified`,
+        decrypted && `${decrypted} decrypted`,
         trusted && `${trusted} trusted via supplied certificate`,
         unchecked && `${unchecked} valid for embedded certificate · trust not established`,
         unprotected && `${unprotected} certificate${unprotected === 1 ? '' : 's'} not integrity protected`,
         covering && `${covering} with the external data`,
         uncovered && 'external data not covered by any signature',
-        pending && (compact ? `${pending} not checked` : `${signatureCount(pending).en} not checked`),
+        pendingSig && (compact ? `${pendingSig} not checked` : `${signatureCount(pendingSig).en} not checked`),
+        pendingMac && `${pendingMac} MAC${pendingMac === 1 ? '' : 's'} not checked`,
+        pendingEnc && `${pendingEnc} encrypted not decrypted`,
         failures && `${failures} failed`,
     ]
         .filter(Boolean)
         .join(' · ');
     const de = [
         verified && (compact ? `${verified} bestätigt` : `${signatureCount(verified).de} bestätigt`),
+        macVerified && `${macVerified} MAC${macVerified === 1 ? '' : 's'} bestätigt`,
+        decrypted && `${decrypted} entschlüsselt`,
         trusted && `${trusted} über das angegebene Zertifikat vertrauenswürdig`,
         unchecked && `${unchecked} für das eingebettete Zertifikat gültig · Vertrauen nicht bestätigt`,
         unprotected && `${unprotected} ${unprotected === 1 ? 'Zertifikat' : 'Zertifikate'} ohne Integritätsschutz`,
         covering && `${covering} mit den Zusatzdaten`,
         uncovered && 'Zusatzdaten von keiner Signatur erfasst',
-        pending && (compact ? `${pending} nicht geprüft` : `${signatureCount(pending).de} nicht geprüft`),
+        pendingSig && (compact ? `${pendingSig} nicht geprüft` : `${signatureCount(pendingSig).de} nicht geprüft`),
+        pendingMac && `${pendingMac} MAC${pendingMac === 1 ? '' : 's'} nicht geprüft`,
+        pendingEnc && `${pendingEnc} verschlüsselt, nicht entschlüsselt`,
         failures && `${failures} fehlgeschlagen`,
     ]
         .filter(Boolean)

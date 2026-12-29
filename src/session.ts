@@ -99,6 +99,8 @@ function signaturesOf(path: string, signatures: Signature[]) {
     let length = 0;
     let found: Signature[] = [];
     for (const entry of signatures) {
+        // MACs and encryption envelopes do not prove meter origin to third parties.
+        if (entry.role && entry.role !== 'signature') continue;
         // The signers of a COSE_Sign message are listed below its path.
         const message = entry.path.replace(/\.signatures\[\d+\]$/, '');
         if (message.length < length || !path.startsWith(`${message} » payload`)) continue;

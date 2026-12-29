@@ -125,6 +125,14 @@
                             autocomplete="off"
                         />
                     </div>
+                    <div class="time-field">
+                        <label class="option">
+                            <input type="checkbox" id="decryptEncrypted" />
+                            <span data-de="Verschlüsselte Nachrichten entschlüsseln (COSE_Encrypt0 / COSE_Encrypt)"
+                                >Decrypt encrypted messages (COSE_Encrypt0 / COSE_Encrypt)</span
+                            >
+                        </label>
+                    </div>
                 </div>
                 <div id="status" class="status idle" role="status">Waiting for input …</div>
             </section>
@@ -193,7 +201,7 @@
         <footer class="site-footer">
             <div class="wrap">
                 <p>
-                    TypeScript:
+                    Metrological CBOR Validator <span id="appVersion"></span> · TypeScript:
                     <a href="https://www.npmjs.com/package/@vanaheimr/metrological-cbor" rel="noopener"
                         >@vanaheimr/metrological&#8209;cbor</a
                     >

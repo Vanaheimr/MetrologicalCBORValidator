@@ -23,11 +23,16 @@ Two directions, switchable on the page:
     certificate a message carries (`x5chain`), against the COSE_Keys or X.509
     certificates pasted into the key field, and — given a certificate —
     whether the message's chain leads to it,
-  - the verdict on every countersignature a COSE_Sign1 carries, on its own:
-    a second party vouching for the signature (RFC 9338), checked with that
-    party's key, and left unchecked rather than failed when no key with its
-    identifier was supplied — and the older countersignature of RFC 8152,
-    with the note that it covers the payload but not the signature,
+  - the verdict on every countersignature — full (labels 11 and 7) and
+    abbreviated (labels 12 and 9) — on `COSE_Sign1`, `COSE_Sign`, individual
+    signatures, nested countersignatures, `COSE_Mac0`, `COSE_Mac`,
+    `COSE_Encrypt0` and `COSE_Encrypt`, including X.509 chain validation
+    against supplied trust anchors (and noting for RFC 8152 where the
+    countersignature does not cover the signature or authentication tag),
+  - the verdict on `COSE_Mac0` and `COSE_Mac` authentication tags using
+    supplied symmetric or private recipient `COSE_Key`s, and optional local
+    decryption of `COSE_Encrypt0` and `COSE_Encrypt` (with recursive inspection
+    of decrypted CBOR payloads),
   - the structured parse tree, with mCBOR roles (value, unit, prefix,
     uncertainty), unit and SI-prefix names, and COSE_Sign1/COSE_Sign/… buckets
     annotated and their protected headers and payloads decoded inline,
@@ -113,12 +118,16 @@ the same key identifier count as those of one signer.
 
 The page names what it does not check instead of passing over it:
 
-- countersignatures on a COSE_Sign message, on one of its signatures or on
-  another countersignature, and all abbreviated countersignatures are listed
-  as unchecked signatures,
-- COSE_Mac0, COSE_Mac, COSE_Encrypt0 and COSE_Encrypt messages get the warning
-  `WARN_COSE_NOT_CHECKED`, because the page verifies no authentication tags
-  and decrypts nothing,
+- `COSE_Encrypt0` and `COSE_Encrypt` messages stay encrypted until you enable
+  **Decrypt encrypted messages** (getting `WARN_COSE_NOT_CHECKED` while
+  decryption is off; once enabled, supply a symmetric or private recipient
+  `COSE_Key` to decrypt and inspect decrypted CBOR payloads locally),
+- `COSE_Mac0` and `COSE_Mac` messages require a symmetric or private recipient
+  `COSE_Key` and stay unchecked (`WARN_COSE_SIGNATURE_UNCHECKED`) without one;
+  verified MACs and AEAD envelopes note that shared keys do not establish
+  sender origin to third parties (RFC 9052 §8.2–§8.3),
+- abbreviated countersignatures (labels 12 and 9) carry no header parameters
+  and require a `COSE_Key` that states its signature algorithm,
 - arrays that look like a COSE_Sign1, COSE_Mac0 or COSE_Sign message without
   its CBOR tag get the warning `WARN_COSE_UNTAGGED`.
 
@@ -210,9 +219,10 @@ its own. Trust in one signature says nothing about the others. A chain in
 the header of the message body names no signer and is ignored. When signers
 have different issuers, supply one trusted certificate for each of them.
 
-A countersignature may carry a certificate too. The page checks it against
-that certificate but does not validate the chain, so its trust stays
-unchecked. Supply the countersigner's own certificate to verify with it.
+A countersignature may carry a certificate chain (`x5chain`) too. Without a
+trusted certificate it is checked against the embedded certificate and its
+trust stays unchecked; supply a trusted certificate to validate the chain at
+the chosen or current time, just like a primary signature.
 
 A `crit` header may name `x5chain` or `x5t`. The page meets that demand
 without a trusted certificate too, because it reads the chain either way. A
