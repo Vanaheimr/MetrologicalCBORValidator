@@ -11,6 +11,13 @@ release are therefore listed by date.
 
 ## [Unreleased]
 
+### Fixed
+
+- The validator and the Rust second opinion refuse certificates with
+  nonzero unused bits or trailing zero bits in keyUsage. The TypeScript
+  build uses a private COSE.TS package from 53d8c9d until the npm
+  release includes both fixes. See [the package notes](vendor/README.md).
+
 ## [1.0.0] - not released yet
 
 The entries compare with the state of 2026-12-22.
