@@ -6,6 +6,8 @@
 [![cose](https://img.shields.io/npm/v/@vanaheimr/cose.svg?label=%40vanaheimr%2Fcose)](https://www.npmjs.com/package/@vanaheimr/cose)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
+**[Open the Metrological CBOR Validator](https://vanaheimr.github.io/MetrologicalCBORValidator/)**
+
 A static single-page validator for [Metrological CBOR](https://github.com/OpenChargingTechnology/Whitepapers/tree/master/MetrologicalCBOR)
 (CBOR tag 44252), in the spirit of the classic JSON validator pages. Everything
 runs locally in the browser; nothing is uploaded anywhere.
