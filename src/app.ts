@@ -92,7 +92,7 @@ function applyMode() {
         $('input'),
         msg(
             (decode ? 'Paste CBOR as hexadecimal, e.g.' : 'Paste JSON, e.g.') + '\n\n' + sample,
-            (decode ? 'CBOR hexadezimal einfügen, z. B.' : 'JSON einfügen, z. B.') + '\n\n' + sample
+            (decode ? 'CBOR hexadezimal einfügen, z.B.' : 'JSON einfügen, z.B.') + '\n\n' + sample
         ),
         'placeholder'
     );

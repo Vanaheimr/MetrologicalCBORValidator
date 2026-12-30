@@ -18,6 +18,7 @@ release are therefore listed by date.
 
 ### Fixed
 
+- Both German input placeholders now use the compact abbreviation `z.B.`.
 - The validator and the Rust second opinion refuse certificates with
   nonzero unused bits or trailing zero bits in keyUsage. The TypeScript
   build now uses the published npm releases `@vanaheimr/cose` 0.21.0 and

@@ -126,7 +126,10 @@ test.describe('language selection', () => {
         const language = page.getByRole('combobox', { name: 'Sprache' });
         await expect(language).toHaveValue('de');
         await expect(status(page)).toContainText('Warten auf Eingabe');
-        await expect(input(page)).toHaveAttribute('placeholder', /hexadezimal einfügen/);
+        await expect(input(page)).toHaveAttribute('placeholder', /^CBOR hexadezimal einfügen, z\.B\./);
+        await page.locator('#modeEncode').click();
+        await expect(input(page)).toHaveAttribute('placeholder', /^JSON einfügen, z\.B\./);
+        await page.locator('#modeDecode').click();
         await page.getByRole('button', { name: 'COSE mit Zertifikat' }).click();
         await expect(status(page)).toContainText('Vertrauen nicht bestätigt');
         await expect(page.locator('#sigList')).toContainText('Zertifikatskette nicht geprüft');
