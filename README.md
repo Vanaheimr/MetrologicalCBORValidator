@@ -541,6 +541,10 @@ results in the job summary and keeps the `coverage` artifact for 14 days,
 even if a minimum is missed. The deployable files are available as a
 separate artifact after the checks pass.
 
+**[Deploy GitHub Pages](.github/workflows/pages.yml)** publishes the five files
+in `dist/` on pushes to `master` or `main` and on manual runs from either
+branch. See [GitHub Pages setup and hosting limits](docs/deployment.md#github-pages).
+
 **Nightly** runs what nobody waits for: all three browser engines with every
 dependency resolved afresh without the lock file, the newest published
 `@vanaheimr/metrological-cbor` and `@vanaheimr/cose` even where their next

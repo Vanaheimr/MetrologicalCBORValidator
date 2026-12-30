@@ -11,6 +11,11 @@ release are therefore listed by date.
 
 ## [Unreleased]
 
+### Added
+
+- A [GitHub Pages workflow](.github/workflows/pages.yml) builds, tests and
+  deploys the validator and its second opinion page from `master` or `main`.
+
 ### Fixed
 
 - The validator and the Rust second opinion refuse certificates with

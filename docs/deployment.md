@@ -19,6 +19,25 @@ other hosts.
 - A host that lets you set HTTP headers. GitHub Pages does not. The page works
   there, but its worker runs without the policy below.
 
+## GitHub Pages
+
+Before the first deployment, open [Settings → Pages](https://github.com/Vanaheimr/MetrologicalCBORValidator/settings/pages)
+and select **GitHub Actions** under **Build and deployment → Source**.
+The [Pages workflow](../.github/workflows/pages.yml) runs on pushes to
+`master` or `main`. To redeploy, choose **Actions → Deploy GitHub Pages →
+Run workflow** and select either branch.
+
+The build uses Node.js 24 and Rust with the `wasm32-unknown-unknown` target.
+It checks the distribution and runs the unit tests before uploading only
+`dist/`. The deployment job publishes that artifact to the `github-pages`
+environment. Its URL appears in the workflow summary. With the default domain,
+open `https://vanaheimr.github.io/MetrologicalCBORValidator/` and follow
+the second opinion link to check both pages.
+
+GitHub Pages is suitable for a public demo. The HTML policy still applies
+to each page, but Pages cannot set the worker or framing headers below.
+For sensitive documents, use a dedicated origin with the recommended headers.
+
 ## The headers
 
 | Header | Files | Purpose |
