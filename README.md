@@ -1,6 +1,6 @@
 # Metrological CBOR Validator
 
-[![CI](https://github.com/Vanaheimr/MetrologicalCBORValidator/actions/workflows/ci.yml/badge.svg)](https://github.com/Vanaheimr/MetrologicalCBORValidator/actions/workflows/ci.yml)
+[![CI](https://github.com/Vanaheimr/MetrologicalCBORValidator/actions/workflows/ci.yml/badge.svg?branch=master&event=push)](https://github.com/Vanaheimr/MetrologicalCBORValidator/actions/workflows/ci.yml)
 [![Nightly](https://github.com/Vanaheimr/MetrologicalCBORValidator/actions/workflows/nightly.yml/badge.svg)](https://github.com/Vanaheimr/MetrologicalCBORValidator/actions/workflows/nightly.yml)
 [![metrological-cbor](https://img.shields.io/npm/v/@vanaheimr/metrological-cbor.svg?label=%40vanaheimr%2Fmetrological-cbor)](https://www.npmjs.com/package/@vanaheimr/metrological-cbor)
 [![cose](https://img.shields.io/npm/v/@vanaheimr/cose.svg?label=%40vanaheimr%2Fcose)](https://www.npmjs.com/package/@vanaheimr/cose)
