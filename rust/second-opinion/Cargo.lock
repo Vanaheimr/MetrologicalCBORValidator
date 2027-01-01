@@ -596,7 +596,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 [[package]]
 name = "metrological-cbor"
 version = "0.1.0"
-source = "git+https://github.com/Vanaheimr/MetrologicalCBOR.RS.git?branch=master#30f9c8f2d34c436fe23982d8a1d0c47493baf1c7"
+source = "git+https://github.com/Vanaheimr/MetrologicalCBOR.RS.git?branch=master#01aa493e6f3ed35a76ed352dc4fed76f4421a0d2"
 
 [[package]]
 name = "num-bigint"
@@ -859,14 +859,14 @@ checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.15",
 ]
 
 [[package]]
 name = "serde_json"
-version = "1.0.157"
+version = "1.0.158"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
+checksum = "32677bed4724cf5acfc0a6e253be59bdf934239bd35e0e5f7c67966db69bf39a"
 dependencies = [
  "itoa",
  "memchr",
@@ -974,9 +974,9 @@ dependencies = [
 
 [[package]]
 name = "syn"
-version = "3.0.12"
+version = "3.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b72eeaa69e2cd64084ba427a92c2838858189ee7942021345e2e5cedf20f3ae5"
+checksum = "6748d478e5cb88a3b8c8c10c8fc0923473780cb4dd5daab8a4218d868aa75347"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1014,7 +1014,7 @@ dependencies = [
 [[package]]
 name = "vanaheimr-cose"
 version = "0.1.0"
-source = "git+https://github.com/Vanaheimr/COSE.RS.git?branch=master#f52474b631f980aa0a4b63b963e150e471f1b8aa"
+source = "git+https://github.com/Vanaheimr/COSE.RS.git?branch=master#f5c113a70b9f120f810891c7c7eeff01d78045e8"
 dependencies = [
  "aes-gcm",
  "aes-kw",
