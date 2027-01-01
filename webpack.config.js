@@ -50,7 +50,7 @@ module.exports = {
         }),
         new LicenseBanner({
             title: `Metrological CBOR Validator ${appVersion}`,
-            copyright: 'Copyright 2026 GraphDefined GmbH',
+            copyright: 'Copyright 2027 GraphDefined GmbH',
             license: 'Apache License 2.0',
             url: 'https://github.com/Vanaheimr/MetrologicalCBORValidator',
             notices: { 'second-opinion.js': path.join(rustBuild, 'notices.txt') },

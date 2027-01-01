@@ -1,4 +1,4 @@
-// Copyright (c) 2026 GraphDefined GmbH <achim.friedland@graphdefined.com>
+// Copyright (c) 2027 GraphDefined GmbH <achim.friedland@graphdefined.com>
 // SPDX-License-Identifier: Apache-2.0
 // Reference transaction from https://github.com/Vanaheimr/COSE.TS/blob/v0.16.1/tests/signed-example.test.ts
 // The original signed bytes and only the public verification keys, with their eight-byte thumbprint IDs.

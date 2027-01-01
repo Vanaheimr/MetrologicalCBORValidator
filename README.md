@@ -583,4 +583,4 @@ one.
 [Apache License 2.0](LICENSE) and [NOTICE](NOTICE), matching the libraries it
 is built on.
 
-Copyright 2026 GraphDefined GmbH
+Copyright 2027 GraphDefined GmbH

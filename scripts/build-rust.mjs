@@ -103,7 +103,7 @@ function licenseOf({ name, version, license, authors, repository, manifest_path 
     const isCopyright = (each) => /^Copyright\b/i.test(each) && !each.includes('[');
     const copyright = chosen === 'Apache-2.0' ? [] : paragraphs.filter(isCopyright);
     if (license === 'Apache-2.0' && repository?.startsWith('https://github.com/Vanaheimr/'))
-        copyright.push('Copyright 2026 GraphDefined GmbH');
+        copyright.push('Copyright 2027 GraphDefined GmbH');
     let terms = paragraphs
         .filter((each) => each && !isCopyright(each) && !/^(The )?MIT License/i.test(each))
         .join('\n\n');
