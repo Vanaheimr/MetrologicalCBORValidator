@@ -529,6 +529,14 @@ function initImports() {
 
 export function init(url: string) {
     scriptUrl = url;
+    // Accept one bounded public test message on initial navigation only.
+    // Never import keys, trust decisions or validation settings from a URL.
+    const fragment = location.hash;
+    if (fragment.startsWith('#cbor=')) {
+        const hex = fragment.slice(6);
+        history.replaceState(null, '', location.pathname + location.search);
+        if (hex.length <= 65536 && hex.length % 2 === 0 && /^[\da-f]+$/i.test(hex)) state.inputs.decode = hex;
+    }
     initLanguage();
     setText($('dropHint'), dropHint);
     examples = buildExamples();

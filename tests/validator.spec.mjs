@@ -69,6 +69,25 @@ const flipLastDigit = (hex) => hex.slice(0, -1) + (hex.endsWith('0') ? '1' : '0'
 // Every test fails on an uncaught exception or a console error, whatever it
 // was looking at: a page that renders correctly while throwing in the
 // background is not working.
+base('loads a public vector once without importing settings or keeping the fragment', async ({ page }) => {
+    const hex = 'D9ACDC83C4822018320422';
+    await page.goto('/#cbor=' + hex);
+    await expect(page.locator('#input')).toHaveValue(hex);
+    await expect(results(page)).toBeVisible();
+    await expect(page).toHaveURL(/\/$/);
+    await page.reload();
+    await expect(page.locator('#input')).toHaveValue('');
+});
+
+base('rejects malformed or oversized vector links', async ({ page }) => {
+    for (const value of ['BAD', '00&key=AA', '00'.repeat(32769)]) {
+        await page.goto('/?test=' + value.length + '#cbor=' + value);
+        await expect(status(page)).toContainText('Waiting for input');
+        await expect(page.locator('#input')).toHaveValue('');
+        await expect(page.locator('#verifyKey')).toHaveValue('');
+    }
+});
+
 const test = base.extend({
     page: async ({ page }, use) => {
         const problems = [];

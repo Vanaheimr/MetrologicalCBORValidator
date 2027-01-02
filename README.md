@@ -12,6 +12,12 @@ A static single-page validator for [Metrological CBOR](https://github.com/OpenCh
 (CBOR tag 44252), in the spirit of the classic JSON validator pages. Everything
 runs locally in the browser; nothing is uploaded anywhere.
 
+The [test vector explorer](https://vanaheimr.github.io/MCBORConformanceTests/?tab=vectors)
+can open a public CBOR example using [`#cbor=D9ACDC83C4822018320422`](https://vanaheimr.github.io/MetrologicalCBORValidator/#cbor=D9ACDC83C4822018320422).
+On first load, the validator accepts up to 32 KiB of plain hexadecimal bytes,
+removes the fragment and runs the normal validation. No keys or trust settings
+are imported. Use links only for public examples. URLs may appear in browser history.
+
 Two directions, switchable on the page:
 
 - **CBOR → JSON** — paste CBOR as hexadecimal (or Base64, or a
